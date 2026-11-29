@@ -89,17 +89,22 @@ rows the faders are the sends to the submix chosen in the **Submix** list. Its e
 and the name of each submix ("2: Phones 1/2"). TotalMix FX sends only the name of the submix shown, so
 the app learns the names when it connects:
 
-1. It pages through the Outputs row with TotalMix's own Previous and Next bank buttons to find the last
-   output. A `/setSubmix` value past the last output crashes TotalMix FX (seen with a UFX+), so the app
-   never sends one.
+1. It pages through each row (Inputs, Playbacks, Outputs) with TotalMix's own Previous and Next bank
+   buttons, which stop at the ends. That gives every row's strips and its last strip. A `/setSubmix`
+   value past the last output crashes TotalMix FX (seen with a UFX+), so the app never sends one, and it
+   never sends a channel number past the end of a row either.
 2. It puts back the row and the bank, using the bank and Next channel buttons, until the bank starts
    with the same strip as before.
 3. It selects each submix in turn up to the last output, then selects the original one again.
 
-This takes about half a minute and is not spoken, apart from the result. **Mixer > Learn Submix
-Names** does it again, e.g. after renaming outputs in TotalMix FX. Until then, the list holds only the
-submix shown. TotalMix FX shortens submix names to 11 characters. A submix chosen in TotalMix FX itself
-is spoken ("Submix Phones 1/2").
+This takes up to a minute and is not spoken, apart from the result. **Mixer > Learn Submix Names**
+does it again, e.g. after renaming outputs or changing channels in TotalMix FX. Until then, the list
+holds only the submix shown, and **Bank start** is unavailable. TotalMix FX shortens submix names to 11
+characters. A submix chosen in TotalMix FX itself is spoken ("Submix Phones 1/2").
+
+**Bank start** goes up to the highest channel number known to exist on the row: the number of strips
+at first (a stereo strip uses two numbers, so there are at least that many), or the exact last channel
+once Voice > Learn Channel Names has run.
 
 ## Accessibility
 
@@ -173,7 +178,12 @@ Help > Voice Commands lists the commands.
   The number is TotalMix's channel number, counting every mono channel: a stereo pair is reached by its
   left number, and the right number is refused with a spoken explanation. Names of the bank shown on
   the Mixer tab always work. **Voice > Learn Channel Names** steps through every channel of every row,
-  so all names work. Names are also learned whenever a channel is reached by number.
+  so all names work. It stops at each row's last strip, then puts back the row and bank. Names are
+  also learned whenever a channel is reached by number.
+- **Channel numbers past the end** are refused before anything is sent, because they can crash
+  TotalMix FX. Until Learn Channel Names has run, the limit is the row's strip count ("Input 40 is past
+  the inputs known so far, up to number 30"); after it, the real last channel ("Input 99 does not
+  exist. The last input is number 60").
 - **Microphone:** only a headset. That is a capture device whose Windows form factor is Headset, or whose
   name says headset or hands-free. The default microphone, webcams and the audio interface inputs are
   never used, because they hear the monitors and the screen reader. When the headset is unplugged,

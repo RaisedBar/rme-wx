@@ -81,6 +81,12 @@ public:
     // Counts up each time submixes() changes.
     uint64_t submixesVersion() const { return submixesVersion_; }
 
+    // The highest channel number known to exist on a row: the last channel once a name scan
+    // has reached it ('exact'), otherwise the number of strips (a stereo strip uses two
+    // numbers, so there are at least that many). 0 until a scan has paged through the row.
+    // Higher numbers must not be sent: they can crash TotalMix FX.
+    int channelLimit(Bus bus, bool* exact = nullptr) const;
+
 private:
     struct Op {
         enum class Type { Send, Wait, Expect, Run } type = Type::Send;
@@ -130,8 +136,12 @@ private:
     std::vector<std::string> currentBank() const;
     bool bankChangedSince(uint64_t mark) const;
     void refreshBank(std::function<void(const std::vector<std::string>&)> then);
-    void firstOutputBank(int presses);
-    void nextOutputBank(int presses);
+    bool startScan(int userPage, std::string& error);
+    void recordOriginal(std::function<void()> then);
+    void pageRow(int bus, std::function<void()> then);
+    void pageRows(int bus, std::function<void()> then);
+    void firstBank(int bus, int presses, std::function<void()> then);
+    void nextBank(int bus, int presses, std::function<void()> then);
     void restoreRowAndBank(std::function<void()> then);
     void moveBankBack(int steps, std::function<void()> then);
     bool isLastOutput(const std::string& label) const;
@@ -166,8 +176,10 @@ private:
     std::string originalSubmix_;    // the submix shown when the scan started
     int originalRow_ = -1;          // the row shown then (0 Inputs, 1 Playbacks, 2 Outputs)
     std::string originalFirst_;     // the first strip of the bank shown then
-    std::string lastOutput_;        // the last strip of the Outputs row
-    std::set<std::string> outputNames_;  // every strip of the Outputs row
+    // Per row (0 Inputs, 1 Playbacks, 2 Outputs), learned by paging through it.
+    std::set<std::string> rowStrips_[3];  // the strip names
+    std::string rowLast_[3];              // the last strip
+    int lastChannel_[3] = {};             // its channel number, once a name scan has reached it
     uint64_t submixesVersion_ = 0;
 };
 

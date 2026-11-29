@@ -173,6 +173,23 @@ bool CommandSequencer::start(const Command& c, const std::optional<ChannelTarget
             error = "Outputs have no effects send";
             return false;
         }
+        if (!where->inBank) {
+            // A channel number past the end of the row can crash TotalMix FX: never send one.
+            bool exact = false;
+            const int limit = channelLimit(where->bus, &exact);
+            const std::string plural = kBusPlural[static_cast<int>(where->bus)];
+            if (limit == 0) {
+                error = "The number of " + plural + "s is not known yet. Use Mixer, Learn Submix Names, then try again";
+                return false;
+            }
+            if (where->index + 1 > limit) {
+                error = exact ? describeChannel(c.channel) + " does not exist. The last " + plural + " is number " +
+                                    std::to_string(limit)
+                              : describeChannel(c.channel) + " is past the " + plural + "s known so far, up to number " +
+                                    std::to_string(limit) + ". Use Voice, Learn Channel Names to reach every " + plural;
+                return false;
+            }
+        }
     }
     begin(userPage);
     if (c.isChannelAction())
@@ -374,14 +391,108 @@ void CommandSequencer::pageThreeCommand(const Command& c) {
 
 // ---- Name scan -----------------------------------------------------------------------------
 
-bool CommandSequencer::startNameScan(int userPage, int64_t /*nowMs*/, std::string& error) {
+// ---- Row layout, channel names and submix names --------------------------------------------
+//
+// A channel number or /setSubmix value past the end of a row can crash TotalMix FX, so the
+// scans first page through each row with TotalMix's own Previous / Next bank buttons, which
+// stop at the ends. That gives each row's strips and its last strip, and the scans stop there.
+
+int CommandSequencer::channelLimit(Bus bus, bool* exact) const {
+    const int b = static_cast<int>(bus);
+    if (exact) *exact = lastChannel_[b] > 0;
+    if (lastChannel_[b] > 0) return lastChannel_[b];
+    // A strip is one channel number or two (stereo), so the strip count is a safe limit.
+    return static_cast<int>(rowStrips_[b].size());
+}
+
+bool CommandSequencer::startScan(int userPage, std::string& error) {
     if (active_) {
         error = "Still working on the last command";
         return false;
     }
     begin(userPage);
+    originalSubmix_.clear();
+    originalFirst_.clear();
+    originalRow_ = -1;
+    return true;
+}
+
+void CommandSequencer::recordOriginal(std::function<void()> then) {
+    // What page 1 shows now, so that the scan can put it back.
+    const uint64_t mark = seq_;
+    goToPage(1);
+    expect("/1/trackname1", kReplyMs, "No reply from TotalMix FX");
+    wait(kSettleMs);
+    run([this, mark, then]() {
+        if (const Rx* r = received("/1/labelSubmix", mark)) originalSubmix_ = r->text;
+        for (int bus = 0; bus < 3; ++bus) {
+            const Rx* r = received(std::string("/1/") + kBusParams[bus], mark);
+            if (r && r->hasNumber && r->number > 0.5f) originalRow_ = bus;
+        }
+        const auto bank = currentBank();
+        if (!bank.empty()) originalFirst_ = bank.front();
+        then();
+    });
+}
+
+void CommandSequencer::pageRow(int bus, std::function<void()> then) {
+    sendFloat(std::string("/1/") + kBusParams[bus], 1.0f);
+    wait(kStepMs);
+    refreshBank([this, bus, then](const std::vector<std::string>& names) {
+        rowStrips_[bus].clear();
+        rowLast_[bus].clear();
+        for (const auto& n : names) rowStrips_[bus].insert(n);
+        firstBank(bus, 0, then);
+    });
+}
+
+void CommandSequencer::firstBank(int bus, int presses, std::function<void()> then) {
+    const uint64_t mark = seq_;
+    sendFloat("/1/bank-", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, bus, presses, mark, then]() {
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses) {
+            for (const auto& n : currentBank()) rowStrips_[bus].insert(n);
+            firstBank(bus, presses + 1, then);
+        } else {
+            nextBank(bus, 0, then);  // at the start of the row
+        }
+    });
+}
+
+void CommandSequencer::nextBank(int bus, int presses, std::function<void()> then) {
+    const uint64_t mark = seq_;
+    sendFloat("/1/bank+", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, bus, presses, mark, then]() {
+        const auto bank = currentBank();
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses) {
+            for (const auto& n : bank) rowStrips_[bus].insert(n);
+            nextBank(bus, presses + 1, then);
+            return;
+        }
+        // At the end: the last strip of the bank is the last strip of the row.
+        rowLast_[bus] = bank.empty() ? std::string() : bank.back();
+        rowStrips_[bus].erase(std::string());
+        if (rowLast_[bus].empty()) rowStrips_[bus].clear();
+        then();
+    });
+}
+
+void CommandSequencer::pageRows(int bus, std::function<void()> then) {
+    if (bus > 2) {
+        then();
+        return;
+    }
+    pageRow(bus, [this, bus, then]() { pageRows(bus + 1, then); });
+}
+
+bool CommandSequencer::startNameScan(int userPage, int64_t /*nowMs*/, std::string& error) {
+    if (!startScan(userPage, error)) return false;
     for (int& n : scanCount_) n = 0;
-    scanBus(0);
+    recordOriginal([this]() { scanBus(0); });
     return true;
 }
 
@@ -389,12 +500,16 @@ void CommandSequencer::scanBus(int bus) {
     if (bus > 2) {
         result_ = "Learned " + std::to_string(scanCount_[0]) + " input, " + std::to_string(scanCount_[1]) +
                   " playback and " + std::to_string(scanCount_[2]) + " output channel names";
-        restorePage(2);
+        restoreRowAndBank([this]() { restorePage(1); });
         return;
     }
-    sendFloat(std::string("/1/") + kBusParams[bus], 1.0f);
-    wait(kStepMs);
-    scanChannel(bus, 0, 0, std::string());
+    pageRow(bus, [this, bus]() {
+        if (rowStrips_[bus].empty()) {
+            scanBus(bus + 1);  // no channels on this row
+            return;
+        }
+        scanChannel(bus, 0, 0, std::string());
+    });
 }
 
 void CommandSequencer::scanChannel(int bus, int index, int repeats, std::string previous) {
@@ -408,8 +523,9 @@ void CommandSequencer::scanChannel(int bus, int index, int repeats, std::string 
         const Rx* r = received("/2/trackname", mark);
         int rep = repeats;
         std::string prev = previous;
+        bool last = false;
         if (!r || r->text.empty() || r->text == previous) {
-            // Ignored (no channel at this number, or the right half of a stereo channel).
+            // Ignored: the right half of a stereo channel.
             ++rep;
             if (index == 0 && !r) {
                 fail(std::string("No reply from TotalMix FX while learning ") + kBusPlural[bus] + " names");
@@ -420,8 +536,14 @@ void CommandSequencer::scanChannel(int bus, int index, int repeats, std::string 
             ++scanCount_[bus];
             rep = 0;
             prev = r->text;
+            last = r->text == rowLast_[bus];
+            if (last) lastChannel_[bus] = index + 1;
         }
-        if (rep >= kScanGiveUpRepeats || index + 1 >= kMaxChannel)
+        // Stop at the last strip, never after it. The other limits are only a safety net in
+        // case its name does not match: a strip uses at most two channel numbers.
+        const int strips = static_cast<int>(rowStrips_[bus].size());
+        if (last || scanCount_[bus] >= strips || rep >= kScanGiveUpRepeats || index + 1 >= 2 * strips ||
+            index + 1 >= kMaxChannel)
             scanBus(bus + 1);
         else
             scanChannel(bus, index + 1, rep, prev);
@@ -429,39 +551,18 @@ void CommandSequencer::scanChannel(int bus, int index, int repeats, std::string 
 }
 
 bool CommandSequencer::startSubmixScan(int userPage, int64_t /*nowMs*/, std::string& error) {
-    if (active_) {
-        error = "Still working on the last command";
-        return false;
-    }
-    begin(userPage);
+    if (!startScan(userPage, error)) return false;
     scanned_.clear();
     silent_.clear();
-    originalSubmix_.clear();
-    originalFirst_.clear();
-    originalRow_ = -1;
-    lastOutput_.clear();
-    outputNames_.clear();
-    // The submix name is part of page 1, so TotalMix FX sends it there.
-    const uint64_t mark = seq_;
-    goToPage(1);
-    expect("/1/labelSubmix", kReplyMs, "No reply from TotalMix FX");
-    wait(kSettleMs);
-    run([this, mark]() {
-        if (const Rx* r = received("/1/labelSubmix", mark)) originalSubmix_ = r->text;
-        for (int bus = 0; bus < 3; ++bus) {
-            const Rx* r = received(std::string("/1/") + kBusParams[bus], mark);
-            if (r && r->hasNumber && r->number > 0.5f) originalRow_ = bus;
-        }
-        const auto bank = currentBank();
-        if (!bank.empty()) originalFirst_ = bank.front();
-        // A /setSubmix value past the last output crashes TotalMix FX, so first find the last
-        // output: page through the Outputs row with TotalMix's own Previous / Next bank
-        // buttons, which stop at the ends.
-        sendFloat("/1/busOutput", 1.0f);
-        wait(kStepMs);
-        refreshBank([this](const std::vector<std::string>& names) {
-            for (const auto& n : names) outputNames_.insert(n);
-            firstOutputBank(0);
+    // Learns every row's strips (for the channel number limits) and the Outputs row's last
+    // strip, the last output: the submix sweep stops there.
+    recordOriginal([this]() {
+        pageRows(0, [this]() {
+            if (rowLast_[2].empty()) {
+                restoreRowAndBank([this]() { fail("TotalMix FX sent no output names"); });
+                return;
+            }
+            restoreRowAndBank([this]() { scanSubmix(0, 0, std::string()); });
         });
     });
     return true;
@@ -490,44 +591,6 @@ void CommandSequencer::refreshBank(std::function<void(const std::vector<std::str
     expect("/1/trackname1", kReplyMs, "", true);
     wait(kSettleMs);
     run([this, then]() { then(currentBank()); });
-}
-
-void CommandSequencer::firstOutputBank(int presses) {
-    const uint64_t mark = seq_;
-    sendFloat("/1/bank-", 1.0f);
-    expect("/1/trackname1", kSubmixReplyMs, "", true);
-    wait(kSettleMs);
-    run([this, presses, mark]() {
-        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses) {
-            for (const auto& n : currentBank()) outputNames_.insert(n);
-            firstOutputBank(presses + 1);
-        } else {
-            nextOutputBank(0);  // at the start of the row
-        }
-    });
-}
-
-void CommandSequencer::nextOutputBank(int presses) {
-    const uint64_t mark = seq_;
-    sendFloat("/1/bank+", 1.0f);
-    expect("/1/trackname1", kSubmixReplyMs, "", true);
-    wait(kSettleMs);
-    run([this, presses, mark]() {
-        const auto bank = currentBank();
-        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses) {
-            for (const auto& n : bank) outputNames_.insert(n);
-            nextOutputBank(presses + 1);
-            return;
-        }
-        // At the end: the last strip is the last output.
-        if (!bank.empty()) lastOutput_ = bank.back();
-        outputNames_.erase(std::string());
-        if (lastOutput_.empty() || outputNames_.empty()) {
-            restoreRowAndBank([this]() { fail("TotalMix FX sent no output names"); });
-            return;
-        }
-        restoreRowAndBank([this]() { scanSubmix(0, 0, std::string()); });
-    });
 }
 
 void CommandSequencer::restoreRowAndBank(std::function<void()> then) {
@@ -562,8 +625,9 @@ void CommandSequencer::moveBankBack(int steps, std::function<void()> then) {
 
 bool CommandSequencer::isLastOutput(const std::string& label) const {
     // TotalMix FX shortens submix names to 11 characters; strip names are complete.
-    if (label == lastOutput_) return true;
-    return label.size() >= 11 && lastOutput_.rfind(label, 0) == 0;
+    const std::string& last = rowLast_[2];
+    if (label == last) return true;
+    return label.size() >= 11 && last.rfind(label, 0) == 0;
 }
 
 void CommandSequencer::scanSubmix(int index, int repeats, std::string previous) {
@@ -595,8 +659,8 @@ void CommandSequencer::scanSubmix(int index, int repeats, std::string previous) 
         const bool originalSeen = std::any_of(scanned_.begin(), scanned_.end(),
                                               [&](const Submix& s) { return s.name == originalSubmix_; });
         const size_t found = scanned_.size() + (originalSubmix_.empty() || originalSeen ? 0 : 1);
-        if (last || found >= outputNames_.size() || rep >= kSubmixGiveUp ||
-            index + 1 >= 2 * static_cast<int>(outputNames_.size()))
+        if (last || found >= rowStrips_[2].size() || rep >= kSubmixGiveUp ||
+            index + 1 >= 2 * static_cast<int>(rowStrips_[2].size()))
             finishSubmixScan();
         else
             scanSubmix(index + 1, rep, prev);

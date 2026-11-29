@@ -85,8 +85,10 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
         navGrid->Add(new wxStaticText(navBox, wxID_ANY, ""), 0, wxALL, FromDIP(2));
         return sp;
     };
-    bankStart_ = addSpin("Bank &start", "First channel of the bank, counted in channels; stereo channels by their left channel", 256);
+    bankStart_ = addSpin("Bank &start", "First channel of the bank, counted in channels; stereo channels by their left channel", 1);
     bankStart_->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) {
+        const int limit = channelLimits_[std::clamp(bus_->row(), 0, 2)];
+        if (bankStart_->GetValue() > limit) return;  // never past the known channels
         if (ctx_.beginQuiet) ctx_.beginQuiet();
         ctx_.sendFloat(rme::kSetBankStart, static_cast<float>(bankStart_->GetValue() - 1));
     });
@@ -151,6 +153,20 @@ void MixerPanel::fillSubmixList() {
     for (size_t i = 0; i < submixNames_.size(); ++i)
         if (submixNames_[i] == submixName_) sel = static_cast<int>(i);
     submix_->SetSelection(sel);
+}
+
+void MixerPanel::setChannelLimits(const int (&limits)[3]) {
+    for (int i = 0; i < 3; ++i) channelLimits_[i] = limits[i];
+    applyChannelLimit();
+}
+
+void MixerPanel::applyChannelLimit() {
+    const int limit = channelLimits_[std::clamp(bus_->row(), 0, 2)];
+    bankStart_->SetRange(1, std::max(1, limit));
+    bankStart_->Enable(limit > 0);
+    a11y::setDescription(bankStart_, limit > 0
+        ? wxString::Format("First channel of the bank, 1 to %d, counted in channels; stereo channels by their left channel", limit)
+        : wxString("Not available until the number of channels on this row is known (Mixer, Learn Submix Names)"));
 }
 
 void MixerPanel::setSubmixes(const std::vector<std::pair<int, wxString>>& submixes) {
@@ -278,6 +294,7 @@ void MixerPanel::announceBank() {
 }
 
 void MixerPanel::applyRow() {
+    if (bankStart_) applyChannelLimit();
     const int mask = rowMask(bus_->row());
     wxWindow* focus = wxWindow::FindFocus();
     bool focusHidden = false;

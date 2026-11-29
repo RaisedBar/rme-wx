@@ -404,6 +404,9 @@ void MainFrame::onTimer(wxTimerEvent&) {
         quietUntil_ = now + kQuietMs;
         announceStatus(wxString::FromUTF8(done->text), !done->ok);
         updateVoiceNames();
+        const int limits[3] = {seq_.channelLimit(rme::voice::Bus::Input), seq_.channelLimit(rme::voice::Bus::Playback),
+                               seq_.channelLimit(rme::voice::Bus::Output)};
+        mixer_->setChannelLimits(limits);
         if (seq_.submixesVersion() != submixesShown_) {
             submixesShown_ = seq_.submixesVersion();
             std::vector<std::pair<int, wxString>> list;

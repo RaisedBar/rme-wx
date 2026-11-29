@@ -39,6 +39,9 @@ public:
     // The submixes TotalMix FX has: (the /setSubmix value, the name), in TotalMix's order.
     // Until this is called, the Submix list offers bare numbers.
     void setSubmixes(const std::vector<std::pair<int, wxString>>& submixes);
+    // The highest channel number known to exist on each row (Inputs, Playbacks, Outputs); 0 if
+    // not known. Bank start offers only these: a higher one can crash TotalMix FX.
+    void setChannelLimits(const int (&limits)[3]);
 
     // The Settings button of strip 'strip' (0-based offset in the bank) was pressed.
     std::function<void(int strip, const wxString& name)> onOpenSettings;
@@ -62,6 +65,7 @@ private:
     wxString displayName(const Strip& s) const;
     void announceBank();
     void fillSubmixList();
+    void applyChannelLimit();
     void onSubmixName(const std::string& text);
 
     AppContext& ctx_;
@@ -77,4 +81,5 @@ private:
     wxString submixName_;                // the name TotalMix FX last sent
     int pendingSubmix_ = -1;             // item chosen here, until TotalMix FX answers
     wxSpinCtrl* bankStart_ = nullptr;
+    int channelLimits_[3] = {};
 };

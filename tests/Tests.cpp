@@ -394,7 +394,7 @@ struct FakeTotalMix {
     std::vector<std::string> submixNames;
     int submix = 0;
     bool silent = false;
-    bool crashed = false;  // set by a /setSubmix value past the last submix, as TotalMix FX does
+    bool crashed = false;  // a /setSubmix (seen on TotalMix FX) or /setBankStart value past the end
     std::vector<OscMessage> outbox;
     std::vector<std::string> log;
 
@@ -475,6 +475,10 @@ struct FakeTotalMix {
             offset = 0;
             sendPage(1);
         } else if (a == "/setBankStart") {
+            if (static_cast<int>(v) >= static_cast<int>(names[bus].size())) {  // assume the worst
+                crashed = silent = true;
+                return;
+            }
             if (valid(static_cast<int>(v))) {
                 bankStart = static_cast<int>(v);
                 offset = 0;
@@ -533,10 +537,19 @@ struct SeqHarness {
 
 static void testSequencer() {
     using namespace rme::voice;
-    auto setup = [](SeqHarness& h) {
+    // 'layout': first learn the rows, as the app does on connecting. Channel numbers are
+    // refused until then.
+    auto setup = [](SeqHarness& h, bool layout = true) {
         h.tm.names[0] = {"AN 1/2", "", "AN 3", "Vocal", "AN 5", "AN 6", "AN 7", "AN 8", "ADAT 1", "ADAT 2"};
         h.tm.names[1] = {"PB 1", "PB 2", "PB 3"};
         h.tm.names[2] = {"Main", "", "Phones"};
+        h.tm.submixNames = h.tm.names[2];
+        if (!layout) return;
+        std::string e;
+        CHECK(h.seq.startSubmixScan(1, h.now, e));
+        const auto f = h.run(120000);
+        CHECK(f && f->ok && !h.tm.crashed);
+        h.tm.log.clear();
     };
     auto cmd = [](const char* text, const std::vector<NamedChannel>& names = {}) {
         return *parseVoiceCommand(text, names);
@@ -664,6 +677,33 @@ static void testSequencer() {
         CHECK(f && f->ok && f->text == "Learned 9 input, 3 playback and 2 output channel names");
         CHECK(h.seq.learnedNames().size() == 14);
         CHECK(h.tm.page == 1);
+        CHECK(h.tm.bus == 0 && h.tm.bankStart == 0);  // row and bank put back
+        CHECK(!h.tm.crashed);
+        bool exact = false;
+        CHECK(h.seq.channelLimit(Bus::Input, &exact) == 10 && exact);  // "ADAT 2" is input 10
+        CHECK(h.seq.channelLimit(Bus::Output, &exact) == 3 && exact);   // "Phones"
+        err.clear();
+        CHECK(!h.seq.start(cmd("totalmix input 11 mute"), ChannelTarget{Bus::Input, false, 10}, 1, h.now, err));
+        CHECK(err == "Input 11 does not exist. The last input is number 10");
+        CHECK(h.seq.start(cmd("totalmix input 10 mute"), ChannelTarget{Bus::Input, false, 9}, 1, h.now, err));
+        const auto g = h.run();
+        CHECK(g && g->ok && h.tm.mute[0][9] > 0.5f);
+    }
+    {  // Channel numbers: refused until the rows are known, then limited to the strip count.
+        SeqHarness h;
+        setup(h, false);
+        CHECK(!h.seq.start(cmd("totalmix input 3 mute"), ChannelTarget{Bus::Input, false, 2}, 1, h.now, err));
+        CHECK(err == "The number of inputs is not known yet. Use Mixer, Learn Submix Names, then try again");
+        CHECK(h.tm.log.empty());  // nothing was sent
+        setup(h);
+        bool exact = true;
+        CHECK(h.seq.channelLimit(Bus::Input, &exact) == 9 && !exact);  // 9 strips
+        CHECK(!h.seq.start(cmd("totalmix input 10 mute"), ChannelTarget{Bus::Input, false, 9}, 1, h.now, err));
+        CHECK(err == "Input 10 is past the inputs known so far, up to number 9. Use Voice, Learn Channel Names to "
+                     "reach every input");
+        CHECK(h.seq.start(cmd("totalmix input 3 mute"), ChannelTarget{Bus::Input, false, 2}, 1, h.now, err));
+        const auto f = h.run();
+        CHECK(f && f->ok && h.tm.mute[0][2] > 0.5f);
     }
     // Submix scans. As on the real TotalMix FX: /setSubmix counts mono output channels, right
     // halves and the submix shown get no answer, submix names are cut to 11 characters, and a
@@ -677,7 +717,7 @@ static void testSequencer() {
     {  // Learns every output, including the one shown (which never answers), and puts back the
        // submix, row, bank and page.
         SeqHarness h;
-        setup(h);
+        setup(h, false);
         outputs(h);
         h.tm.bankStart = 2;  // Inputs row, bank starting at "AN 3"
         CHECK(h.seq.startSubmixScan(3, h.now, err));
@@ -698,7 +738,7 @@ static void testSequencer() {
     }
     {  // Started on the Outputs row with another submix shown.
         SeqHarness h;
-        setup(h);
+        setup(h, false);
         outputs(h);
         h.tm.bus = 2;
         h.tm.bankStart = 4;  // bank starting at "Phones 1"
@@ -711,7 +751,7 @@ static void testSequencer() {
     }
     {  // Submix scan with no reply: fails and keeps the old list.
         SeqHarness h;
-        setup(h);
+        setup(h, false);
         h.tm.silent = true;
         CHECK(h.seq.startSubmixScan(1, h.now, err));
         const auto f = h.run(10000);
