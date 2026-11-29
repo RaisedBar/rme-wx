@@ -85,8 +85,21 @@ strips run left to right, and Control Room is on the right. Each strip shows, to
 - a **Settings** button, TotalMix's wrench
 
 Controls that TotalMix FX does not support on the current row are hidden. On the Inputs and Playbacks
-rows the faders are the sends to the submix shown in **Submix**. Choose another submix with
-**Submix number**.
+rows the faders are the sends to the submix chosen in the **Submix** list. Its entries give the number
+and the name of each submix ("2: Phones 1/2"). TotalMix FX sends only the name of the submix shown, so
+the app learns the names when it connects:
+
+1. It pages through the Outputs row with TotalMix's own Previous and Next bank buttons to find the last
+   output. A `/setSubmix` value past the last output crashes TotalMix FX (seen with a UFX+), so the app
+   never sends one.
+2. It puts back the row and the bank, using the bank and Next channel buttons, until the bank starts
+   with the same strip as before.
+3. It selects each submix in turn up to the last output, then selects the original one again.
+
+This takes about half a minute and is not spoken, apart from the result. **Mixer > Learn Submix
+Names** does it again, e.g. after renaming outputs in TotalMix FX. Until then, the list holds only the
+submix shown. TotalMix FX shortens submix names to 11 characters. A submix chosen in TotalMix FX itself
+is spoken ("Submix Phones 1/2").
 
 ## Accessibility
 

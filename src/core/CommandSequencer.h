@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,9 @@ public:
                std::string& error);
     // Visits every channel of every row on page 2 to learn the channel names.
     bool startNameScan(int userPage, int64_t nowMs, std::string& error);
+    // Selects each submix in turn (/setSubmix 0, 1, ...) to learn the submix names that TotalMix
+    // FX sends back, then selects the submix that was shown before.
+    bool startSubmixScan(int userPage, int64_t nowMs, std::string& error);
 
     void onReceive(const OscMessage& m);
 
@@ -67,6 +71,15 @@ public:
     void setLearnedNames(const std::vector<NamedChannel>& names);
     // Counts up each time learnedNames() changes.
     uint64_t namesVersion() const { return namesVersion_; }
+
+    // Submixes learned by startSubmixScan(), in TotalMix's order. 'index' is the /setSubmix value.
+    struct Submix {
+        int index = 0;
+        std::string name;
+    };
+    const std::vector<Submix>& submixes() const { return submixes_; }
+    // Counts up each time submixes() changes.
+    uint64_t submixesVersion() const { return submixesVersion_; }
 
 private:
     struct Op {
@@ -112,6 +125,18 @@ private:
     void pageThreeCommand(const Command& c);
     void scanBus(int bus);
     void scanChannel(int bus, int index, int repeats, std::string previous);
+    void scanSubmix(int index, int repeats, std::string previous);
+    void finishSubmixScan();
+    std::vector<std::string> currentBank() const;
+    bool bankChangedSince(uint64_t mark) const;
+    void refreshBank(std::function<void(const std::vector<std::string>&)> then);
+    void firstOutputBank(int presses);
+    void nextOutputBank(int presses);
+    void restoreRowAndBank(std::function<void()> then);
+    void moveBankBack(int steps, std::function<void()> then);
+    bool isLastOutput(const std::string& label) const;
+    void findOriginalSubmix(size_t candidate);
+    void completeSubmixScan(bool restored);
 
     void learn(Bus bus, int number, const std::string& name);
 
@@ -134,6 +159,16 @@ private:
     std::map<std::pair<int, int>, std::string> learned_;  // (bus, number) -> name
     uint64_t namesVersion_ = 0;
     int scanCount_[3] = {};
+
+    std::vector<Submix> submixes_;
+    std::vector<Submix> scanned_;   // collected during a submix scan
+    std::vector<int> silent_;       // /setSubmix values that got no answer during the scan
+    std::string originalSubmix_;    // the submix shown when the scan started
+    int originalRow_ = -1;          // the row shown then (0 Inputs, 1 Playbacks, 2 Outputs)
+    std::string originalFirst_;     // the first strip of the bank shown then
+    std::string lastOutput_;        // the last strip of the Outputs row
+    std::set<std::string> outputNames_;  // every strip of the Outputs row
+    uint64_t submixesVersion_ = 0;
 };
 
 // The dB value of a TotalMix FX display string ("-12.3", "+0.0 dB", "-oo"); nothing if not a

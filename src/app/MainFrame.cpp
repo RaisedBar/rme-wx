@@ -29,6 +29,7 @@ enum {
     ID_TrackPrev,
     ID_TrackNext,
     ID_SpeakLevels,
+    ID_LearnSubmixes,
     ID_Page1,
     ID_Page4 = ID_Page1 + 3,
     ID_ShowLog,
@@ -152,6 +153,7 @@ void MainFrame::buildMenu() {
     mix->Append(ID_TrackNext, "Next C&hannel\tAlt+Shift+Right");
     mix->AppendSeparator();
     mix->Append(ID_SpeakLevels, "Speak &Levels\tCtrl+Shift+L");
+    mix->Append(ID_LearnSubmixes, "Learn &Submix Names");
 
     auto* voice = new wxMenu;
     voiceItem_ = voice->AppendCheckItem(ID_VoiceToggle, "&Voice Control\tCtrl+Shift+V");
@@ -215,6 +217,7 @@ void MainFrame::buildMenu() {
         // The new channel names are announced when TotalMix FX sends them.
     }, ID_BankPrev, ID_TrackNext);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { speakLevels(); }, ID_SpeakLevels);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnSubmixNames(); }, ID_LearnSubmixes);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) { showPage(e.GetId() - ID_Page1 + 1); }, ID_Page1, ID_Page4);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (e.IsChecked() && !splitter_->IsSplit())
@@ -252,6 +255,7 @@ void MainFrame::showShortcuts() {
         "  Ctrl+Shift+Left / Right  previous / next bank\n"
         "  Alt+Shift+Left / Right  previous / next channel\n"
         "  Ctrl+Shift+L  speak the level of the channel strip with the focus\n"
+        "  Mixer > Learn Submix Names  names the entries of the Submix list (also done on connecting)\n"
         "  Settings button in a strip: open that channel in Channel Settings\n"
         "\n"
         "Faders: Up / Down 0.5 dB, Page Up / Page Down 3 dB, Home / End maximum / minimum.\n"
@@ -381,11 +385,17 @@ void MainFrame::onTimer(wxTimerEvent&) {
     link_.onReceive(now, messages, replies);
     const wxString where = wxString::Format("%s:%d", settings_.host, settings_.sendPort);
     switch (link_.tick(now)) {
-        case rme::Link::Event::Started: announceStatus("Receiving data from TotalMix FX", false); break;
+        case rme::Link::Event::Started:
+            announceStatus("Receiving data from TotalMix FX", false);
+            learnSubmixNamesOnce();
+            break;
         case rme::Link::Event::Stopped:
             announceStatus("TotalMix FX stopped sending. Check that it is running and OSC control is enabled.", true);
             break;
-        case rme::Link::Event::CheckOk: announceStatus("TotalMix FX is responding at " + where, false); break;
+        case rme::Link::Event::CheckOk:
+            announceStatus("TotalMix FX is responding at " + where, false);
+            learnSubmixNamesOnce();
+            break;
         case rme::Link::Event::CheckFailed: announceStatus(noReplyMessage(), true); break;
         case rme::Link::Event::None: break;
     }
@@ -394,6 +404,12 @@ void MainFrame::onTimer(wxTimerEvent&) {
         quietUntil_ = now + kQuietMs;
         announceStatus(wxString::FromUTF8(done->text), !done->ok);
         updateVoiceNames();
+        if (seq_.submixesVersion() != submixesShown_) {
+            submixesShown_ = seq_.submixesVersion();
+            std::vector<std::pair<int, wxString>> list;
+            for (const auto& s : seq_.submixes()) list.emplace_back(s.index, wxString::FromUTF8(s.name));
+            mixer_->setSubmixes(list);
+        }
     }
     if (voice_ && voice_->running() && ++voiceNamesTick_ >= 50) {  // about once a second
         voiceNamesTick_ = 0;
@@ -555,6 +571,26 @@ void MainFrame::learnChannelNames() {
         return;
     }
     announceStatus("Learning channel names from TotalMix FX. This can take a minute.", false);
+}
+
+void MainFrame::learnSubmixNames(bool automatic) {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return;
+    }
+    std::string err;
+    if (!seq_.startSubmixScan(currentPage(), nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    // On connecting, only the result is spoken, after the connection message.
+    if (!automatic) announceStatus("Learning submix names from TotalMix FX", false);
+}
+
+void MainFrame::learnSubmixNamesOnce() {
+    // Names the entries of the Submix list when TotalMix FX first answers; Mixer > Learn
+    // Submix Names repeats it.
+    if (seq_.submixes().empty() && !seq_.busy()) learnSubmixNames(true);
 }
 
 void MainFrame::showVoiceSettings() {

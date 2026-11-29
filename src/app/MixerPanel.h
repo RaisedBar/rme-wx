@@ -36,6 +36,9 @@ public:
     std::vector<wxString> stripNames() const;
     // Level of the strip that contains 'focus' (empty if the focus is not in a strip).
     wxString levelSummary(const wxWindow* focus) const;
+    // The submixes TotalMix FX has: (the /setSubmix value, the name), in TotalMix's order.
+    // Until this is called, the Submix list offers bare numbers.
+    void setSubmixes(const std::vector<std::pair<int, wxString>>& submixes);
 
     // The Settings button of strip 'strip' (0-based offset in the bank) was pressed.
     std::function<void(int strip, const wxString& name)> onOpenSettings;
@@ -58,6 +61,8 @@ private:
     void setStripName(Strip& s, const std::string& text);
     wxString displayName(const Strip& s) const;
     void announceBank();
+    void fillSubmixList();
+    void onSubmixName(const std::string& text);
 
     AppContext& ctx_;
     std::unique_ptr<BusSelector> bus_;
@@ -65,6 +70,11 @@ private:
     wxScrolledWindow* stripsWin_ = nullptr;
     wxBoxSizer* stripsSizer_ = nullptr;
     std::vector<std::unique_ptr<Strip>> strips_;
-    wxSpinCtrl* submix_ = nullptr;
+    // Submix list: item i selects /setSubmix submixValues_[i].
+    wxChoice* submix_ = nullptr;
+    std::vector<int> submixValues_;
+    std::vector<wxString> submixNames_;  // empty where not known yet
+    wxString submixName_;                // the name TotalMix FX last sent
+    int pendingSubmix_ = -1;             // item chosen here, until TotalMix FX answers
     wxSpinCtrl* bankStart_ = nullptr;
 };

@@ -1,4 +1,5 @@
 // Minimal self-contained tests for TotalMixCore (no TotalMix FX needed).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -389,11 +390,38 @@ struct FakeTotalMix {
     float volume[3][16] = {}, pan[3][16] = {}, mute[3][16] = {}, send[3][16] = {};
     float reverb = 0, echo = 1;
     int snapshotLoaded = 0, undos = 0;
+    // Submix names by /setSubmix value; "" = ignored (e.g. the right half of a stereo pair).
+    std::vector<std::string> submixNames;
+    int submix = 0;
     bool silent = false;
+    bool crashed = false;  // set by a /setSubmix value past the last submix, as TotalMix FX does
     std::vector<OscMessage> outbox;
     std::vector<std::string> log;
 
     int channel() const { return bankStart + offset; }
+    // Page 1 shows strips: a stereo channel is one strip. The bank start is shared by the rows.
+    std::vector<int> strips() const {
+        std::vector<int> out;
+        for (int c = 0; c < static_cast<int>(names[bus].size()); ++c)
+            if (!names[bus][c].empty()) out.push_back(c);
+        return out;
+    }
+    int stripPos() const {
+        const auto s = strips();
+        for (int i = 0; i < static_cast<int>(s.size()); ++i)
+            if (s[i] >= bankStart) return i;
+        return s.empty() ? 0 : static_cast<int>(s.size()) - 1;
+    }
+    void moveBank(int delta) {  // the bank and channel buttons: they stop at the ends
+        const auto s = strips();
+        if (s.empty()) return;
+        const int maxPos = std::max(0, static_cast<int>(s.size()) - 8);
+        const int pos = std::min(stripPos(), maxPos), to = std::clamp(pos + delta, 0, maxPos);
+        if (s[to] == bankStart) return;
+        bankStart = s[to];
+        offset = 0;
+        if (page == 1) sendPage(1);
+    }
     void say(const std::string& a, float v) { outbox.push_back(OscMessage::withFloat(a, v)); }
     void sayText(const std::string& a, const std::string& t) {
         OscMessage m(a);
@@ -410,9 +438,15 @@ struct FakeTotalMix {
         if (silent) return;
         page = p;
         if (p == 1) {
-            for (int k = 0; k < 8; ++k)
-                sayText("/1/trackname" + std::to_string(k + 1),
-                        bankStart + k < static_cast<int>(names[bus].size()) ? names[bus][bankStart + k] : "");
+            if (submix < static_cast<int>(submixNames.size())) sayText("/1/labelSubmix", submixNames[submix]);
+            say("/1/busInput", bus == 0 ? 1.0f : 0.0f);
+            say("/1/busPlayback", bus == 1 ? 1.0f : 0.0f);
+            say("/1/busOutput", bus == 2 ? 1.0f : 0.0f);
+            const auto s = strips();
+            for (int k = 0; k < 8; ++k) {
+                const int i = stripPos() + k;
+                sayText("/1/trackname" + std::to_string(k + 1), i < static_cast<int>(s.size()) ? names[bus][s[i]] : "");
+            }
         } else if (p == 2) {
             const int c = channel();
             sayText("/2/trackname", names[bus][c]);
@@ -428,11 +462,14 @@ struct FakeTotalMix {
     bool valid(int c) const { return c >= 0 && c < static_cast<int>(names[bus].size()) && !names[bus][c].empty(); }
     void receive(const OscMessage& m) {
         log.push_back(toString(m));
+        if (crashed) return;
         const std::string& a = m.address;
         const float v = m.number();
         const int c = channel();
         if (a == "/1" || a == "/2" || a == "/3") {
             sendPage(a[1] - '0');
+        } else if (a == "/1/bank+" || a == "/1/bank-" || a == "/1/track+" || a == "/1/track-") {
+            moveBank(a == "/1/bank+" ? 8 : a == "/1/bank-" ? -8 : a == "/1/track+" ? 1 : -1);
         } else if (a.rfind("/1/bus", 0) == 0) {
             bus = a == "/1/busInput" ? 0 : a == "/1/busPlayback" ? 1 : 2;
             offset = 0;
@@ -442,6 +479,17 @@ struct FakeTotalMix {
                 bankStart = static_cast<int>(v);
                 offset = 0;
                 if (page == 1) sendPage(1);
+            }
+        } else if (a == "/setSubmix") {
+            const int i = static_cast<int>(v);
+            if (i >= static_cast<int>(submixNames.size())) {
+                crashed = silent = true;
+                return;
+            }
+            // Like TotalMix FX: right halves are ignored, and the submix shown gets no answer.
+            if (i >= 0 && i < static_cast<int>(submixNames.size()) && !submixNames[i].empty() && i != submix) {
+                submix = i;
+                if (page == 1 || page == 2) sayText("/" + std::to_string(page) + "/labelSubmix", submixNames[i]);
             }
         } else if (a == "/setOffsetInBank") {
             offset = static_cast<int>(v);
@@ -616,6 +664,59 @@ static void testSequencer() {
         CHECK(f && f->ok && f->text == "Learned 9 input, 3 playback and 2 output channel names");
         CHECK(h.seq.learnedNames().size() == 14);
         CHECK(h.tm.page == 1);
+    }
+    // Submix scans. As on the real TotalMix FX: /setSubmix counts mono output channels, right
+    // halves and the submix shown get no answer, submix names are cut to 11 characters, and a
+    // value past the last output crashes it.
+    auto outputs = [](SeqHarness& h) {
+        h.tm.names[2] = {"Speakers (Main)", "", "K2600", "", "Phones 1", "Phones 2", "AN 7/8", "",
+                         "Out 9", "Out 10", "Out 11", "Out 12", "Analog Out 13/14", ""};
+        h.tm.submixNames.clear();
+        for (const auto& n : h.tm.names[2]) h.tm.submixNames.push_back(n.substr(0, 11));
+    };
+    {  // Learns every output, including the one shown (which never answers), and puts back the
+       // submix, row, bank and page.
+        SeqHarness h;
+        setup(h);
+        outputs(h);
+        h.tm.bankStart = 2;  // Inputs row, bank starting at "AN 3"
+        CHECK(h.seq.startSubmixScan(3, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(!h.tm.crashed);
+        CHECK(f && f->ok && f->text == "Learned 10 submix names");
+        const auto& s = h.seq.submixes();
+        CHECK(s.size() == 10 && s[0].index == 0 && s[0].name == "Speakers (M" && s[1].index == 2 &&
+              s[1].name == "K2600" && s[9].index == 12 && s[9].name == "Analog Out ");
+        CHECK(h.tm.submix == 0);
+        CHECK(h.tm.bus == 0 && h.tm.bankStart == 2);
+        CHECK(h.tm.page == 3);
+        CHECK(h.seq.submixesVersion() == 1);
+        // It never sent a /setSubmix value past the last output.
+        bool past = false;
+        for (const auto& l : h.tm.log) past = past || l == "/setSubmix 14" || l == "/setSubmix 13";
+        CHECK(!past);
+    }
+    {  // Started on the Outputs row with another submix shown.
+        SeqHarness h;
+        setup(h);
+        outputs(h);
+        h.tm.bus = 2;
+        h.tm.bankStart = 4;  // bank starting at "Phones 1"
+        h.tm.submix = 4;
+        CHECK(h.seq.startSubmixScan(1, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(!h.tm.crashed);
+        CHECK(f && f->ok && f->text == "Learned 10 submix names");
+        CHECK(h.tm.submix == 4 && h.tm.bus == 2 && h.tm.bankStart == 4 && h.tm.page == 1);
+    }
+    {  // Submix scan with no reply: fails and keeps the old list.
+        SeqHarness h;
+        setup(h);
+        h.tm.silent = true;
+        CHECK(h.seq.startSubmixScan(1, h.now, err));
+        const auto f = h.run(10000);
+        CHECK(f && !f->ok && f->text == "No reply from TotalMix FX");
+        CHECK(h.seq.submixes().empty());
     }
 }
 

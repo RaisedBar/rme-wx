@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "Accessibility.h"
+#include "Scale.h"
 
 using rme::Kind;
 
@@ -51,8 +52,27 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
     }
     nav->Add(buttons, 0, wxALL, FromDIP(2));
     auto* navGrid = new wxFlexGridSizer(3, 0, 0);
-    fixed_.push_back(std::make_unique<ParamControl>(navBox, ctx_, *rme::findParam(1, "labelSubmix")));
-    fixed_.back()->addToGrid(navGrid);
+
+    // Submix: TotalMix FX sends only the name of the submix shown ("/1/labelSubmix"), so the
+    // list shows numbers until setSubmixes() supplies the names.
+    {
+        auto* st = new wxStaticText(navBox, wxID_ANY, "Su&bmix");
+        submix_ = new wxChoice(navBox, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(160, -1)));
+        a11y::setName(submix_, "Submix");
+        a11y::setDescription(submix_, "The submix (output) whose sends the Inputs and Playbacks rows show");
+        navGrid->Add(st, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(2));
+        navGrid->Add(submix_, 0, wxALL, FromDIP(2));
+        navGrid->Add(new wxStaticText(navBox, wxID_ANY, ""), 0, wxALL, FromDIP(2));
+        fillSubmixList();
+        submix_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+            const int item = submix_->GetSelection();
+            if (item < 0 || item >= static_cast<int>(submixValues_.size())) return;
+            pendingSubmix_ = item;
+            if (ctx_.beginQuiet) ctx_.beginQuiet();
+            ctx_.sendFloat(rme::kSetSubmix, static_cast<float>(submixValues_[item]));
+        });
+        ctx_.registry.add("/1/labelSubmix", {nullptr, [this](const std::string& t) { onSubmixName(t); }});
+    }
 
     auto addSpin = [&](const wxString& label, const wxString& help, int max) {
         auto* st = new wxStaticText(navBox, wxID_ANY, label);
@@ -65,12 +85,7 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
         navGrid->Add(new wxStaticText(navBox, wxID_ANY, ""), 0, wxALL, FromDIP(2));
         return sp;
     };
-    submix_ = addSpin("Su&bmix number", "Selects the submix (output) shown on the Inputs and Playbacks rows", 128);
     bankStart_ = addSpin("Bank &start", "First channel of the bank, counted in channels; stereo channels by their left channel", 256);
-    submix_->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) {
-        if (ctx_.beginQuiet) ctx_.beginQuiet();
-        ctx_.sendFloat(rme::kSetSubmix, static_cast<float>(submix_->GetValue() - 1));
-    });
     bankStart_->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) {
         if (ctx_.beginQuiet) ctx_.beginQuiet();
         ctx_.sendFloat(rme::kSetBankStart, static_cast<float>(bankStart_->GetValue() - 1));
@@ -117,7 +132,58 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
     applyRow();
 }
 
-MixerPanel::~MixerPanel() { strips_.clear(); }
+MixerPanel::~MixerPanel() {
+    ctx_.registry.remove("/1/labelSubmix");
+    strips_.clear();
+}
+
+void MixerPanel::fillSubmixList() {
+    // Until the submixes are known, the list holds only the submix shown: a /setSubmix value
+    // past the last output crashes TotalMix FX, so no numbers are offered blind.
+    wxArrayString items;
+    if (submixValues_.empty()) {
+        if (!submixName_.empty()) items.Add(submixName_);
+    } else {
+        for (size_t i = 0; i < submixValues_.size(); ++i) items.Add(wxString::Format("%zu: ", i + 1) + submixNames_[i]);
+    }
+    submix_->Set(items);
+    int sel = submixValues_.empty() && !items.empty() ? 0 : wxNOT_FOUND;
+    for (size_t i = 0; i < submixNames_.size(); ++i)
+        if (submixNames_[i] == submixName_) sel = static_cast<int>(i);
+    submix_->SetSelection(sel);
+}
+
+void MixerPanel::setSubmixes(const std::vector<std::pair<int, wxString>>& submixes) {
+    if (submixes.empty()) return;
+    submixValues_.clear();
+    submixNames_.clear();
+    for (const auto& [value, name] : submixes) {
+        submixValues_.push_back(value);
+        submixNames_.push_back(name);
+    }
+    pendingSubmix_ = -1;
+    fillSubmixList();
+}
+
+void MixerPanel::onSubmixName(const std::string& text) {
+    const wxString name = wxString::FromUTF8(rme::scale::tidyDisplayText(text)).Trim().Trim(false);
+    if (name.empty()) return;
+    const bool changed = name != submixName_;
+    submixName_ = name;
+    // Our own choice if it was made just now.
+    const bool ownChoice = pendingSubmix_ >= 0 && ctx_.quiet && ctx_.quiet();
+    pendingSubmix_ = -1;
+    if (submixValues_.empty()) {
+        fillSubmixList();
+    } else {
+        int item = wxNOT_FOUND;
+        for (size_t i = 0; i < submixNames_.size(); ++i)
+            if (submixNames_[i] == name) item = static_cast<int>(i);
+        submix_->SetSelection(item);
+    }
+    // The list already says what was chosen here; changes from elsewhere are spoken.
+    if (changed && !ownChoice && ctx_.announceChange) ctx_.announceChange("submix", "Submix " + name);
+}
 
 void MixerPanel::buildStrips(int count) {
     count = std::clamp(count, 1, rme::kMaxBankSize);

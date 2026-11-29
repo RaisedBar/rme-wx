@@ -13,6 +13,10 @@ namespace {
 const char* const kBusParams[3] = {"busInput", "busPlayback", "busOutput"};
 const char* const kBusPlural[3] = {"input", "playback", "output"};
 constexpr int kScanGiveUpRepeats = 4;
+constexpr int kMaxSubmix = 128;       // the Submix number control's old range
+constexpr int kSubmixGiveUp = 5;      // silent numbers in a row after the last submix
+constexpr int64_t kSubmixReplyMs = 400;
+constexpr int kMaxBankPresses = 64;   // bank and channel buttons pressed while finding the end
 }  // namespace
 
 std::optional<double> parseDisplayDb(const std::string& text) {
@@ -422,6 +426,231 @@ void CommandSequencer::scanChannel(int bus, int index, int repeats, std::string 
         else
             scanChannel(bus, index + 1, rep, prev);
     });
+}
+
+bool CommandSequencer::startSubmixScan(int userPage, int64_t /*nowMs*/, std::string& error) {
+    if (active_) {
+        error = "Still working on the last command";
+        return false;
+    }
+    begin(userPage);
+    scanned_.clear();
+    silent_.clear();
+    originalSubmix_.clear();
+    originalFirst_.clear();
+    originalRow_ = -1;
+    lastOutput_.clear();
+    outputNames_.clear();
+    // The submix name is part of page 1, so TotalMix FX sends it there.
+    const uint64_t mark = seq_;
+    goToPage(1);
+    expect("/1/labelSubmix", kReplyMs, "No reply from TotalMix FX");
+    wait(kSettleMs);
+    run([this, mark]() {
+        if (const Rx* r = received("/1/labelSubmix", mark)) originalSubmix_ = r->text;
+        for (int bus = 0; bus < 3; ++bus) {
+            const Rx* r = received(std::string("/1/") + kBusParams[bus], mark);
+            if (r && r->hasNumber && r->number > 0.5f) originalRow_ = bus;
+        }
+        const auto bank = currentBank();
+        if (!bank.empty()) originalFirst_ = bank.front();
+        // A /setSubmix value past the last output crashes TotalMix FX, so first find the last
+        // output: page through the Outputs row with TotalMix's own Previous / Next bank
+        // buttons, which stop at the ends.
+        sendFloat("/1/busOutput", 1.0f);
+        wait(kStepMs);
+        refreshBank([this](const std::vector<std::string>& names) {
+            for (const auto& n : names) outputNames_.insert(n);
+            firstOutputBank(0);
+        });
+    });
+    return true;
+}
+
+std::vector<std::string> CommandSequencer::currentBank() const {
+    // The latest strip names TotalMix FX sent ("/1/trackname1" ...), up to the first missing.
+    std::vector<std::string> out;
+    for (int k = 1; k <= kMaxBankSize; ++k) {
+        const Rx* r = received("/1/trackname" + std::to_string(k));
+        if (!r) break;
+        out.push_back(r->text);
+    }
+    while (!out.empty() && out.back().empty()) out.pop_back();
+    return out;
+}
+
+bool CommandSequencer::bankChangedSince(uint64_t mark) const {
+    for (int k = 1; k <= kMaxBankSize; ++k)
+        if (received("/1/trackname" + std::to_string(k), mark)) return true;
+    return false;
+}
+
+void CommandSequencer::refreshBank(std::function<void(const std::vector<std::string>&)> then) {
+    goToPage(1);
+    expect("/1/trackname1", kReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, then]() { then(currentBank()); });
+}
+
+void CommandSequencer::firstOutputBank(int presses) {
+    const uint64_t mark = seq_;
+    sendFloat("/1/bank-", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, presses, mark]() {
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses) {
+            for (const auto& n : currentBank()) outputNames_.insert(n);
+            firstOutputBank(presses + 1);
+        } else {
+            nextOutputBank(0);  // at the start of the row
+        }
+    });
+}
+
+void CommandSequencer::nextOutputBank(int presses) {
+    const uint64_t mark = seq_;
+    sendFloat("/1/bank+", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, presses, mark]() {
+        const auto bank = currentBank();
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses) {
+            for (const auto& n : bank) outputNames_.insert(n);
+            nextOutputBank(presses + 1);
+            return;
+        }
+        // At the end: the last strip is the last output.
+        if (!bank.empty()) lastOutput_ = bank.back();
+        outputNames_.erase(std::string());
+        if (lastOutput_.empty() || outputNames_.empty()) {
+            restoreRowAndBank([this]() { fail("TotalMix FX sent no output names"); });
+            return;
+        }
+        restoreRowAndBank([this]() { scanSubmix(0, 0, std::string()); });
+    });
+}
+
+void CommandSequencer::restoreRowAndBank(std::function<void()> then) {
+    if (originalRow_ >= 0) {
+        sendFloat(std::string("/1/") + kBusParams[originalRow_], 1.0f);
+        wait(kStepMs);
+    }
+    refreshBank([this, then](const std::vector<std::string>&) { moveBankBack(0, then); });
+}
+
+void CommandSequencer::moveBankBack(int steps, std::function<void()> then) {
+    // Back to the bank that starts with the strip shown first before the scan, using
+    // TotalMix's own Previous bank / Next channel buttons (they cannot go past the ends).
+    const auto bank = currentBank();
+    const auto at = std::find(bank.begin(), bank.end(), originalFirst_);
+    if (originalFirst_.empty() || bank.empty() || at == bank.begin() || steps >= kMaxBankPresses) {
+        then();
+        return;
+    }
+    const uint64_t mark = seq_;
+    sendFloat(at == bank.end() ? "/1/bank-" : "/1/track+", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, steps, then, mark]() {
+        if (!bankChangedSince(mark)) {
+            then();  // did not move: stop here rather than loop
+            return;
+        }
+        moveBankBack(steps + 1, then);
+    });
+}
+
+bool CommandSequencer::isLastOutput(const std::string& label) const {
+    // TotalMix FX shortens submix names to 11 characters; strip names are complete.
+    if (label == lastOutput_) return true;
+    return label.size() >= 11 && lastOutput_.rfind(label, 0) == 0;
+}
+
+void CommandSequencer::scanSubmix(int index, int repeats, std::string previous) {
+    const uint64_t mark = seq_;
+    sendFloat(kSetSubmix, static_cast<float>(index));
+    expect("/1/labelSubmix", kSubmixReplyMs, "", true);
+    run([this, index, repeats, previous, mark]() {
+        const Rx* r = received("/1/labelSubmix", mark);
+        int rep = repeats;
+        std::string prev = previous;
+        const bool known = r && std::any_of(scanned_.begin(), scanned_.end(),
+                                            [&](const Submix& s) { return s.name == r->text; });
+        bool last = false;
+        if (!r || r->text.empty() || r->text == previous || known) {
+            // No answer: the right half of a stereo submix, or the submix already shown
+            // (selecting it again changes nothing, so TotalMix FX says nothing).
+            if (!r) silent_.push_back(index);
+            ++rep;
+        } else {
+            scanned_.push_back({index, r->text});
+            rep = 0;
+            prev = r->text;
+            last = isLastOutput(r->text);
+        }
+        // Stop at the last output, never after it. The other limits are only a safety net in
+        // case its name does not match: there are no more submixes than outputs, and a stereo
+        // output uses two numbers. The submix shown at the start counts as found even before
+        // it answers: if the sweep reaches it first, it never does.
+        const bool originalSeen = std::any_of(scanned_.begin(), scanned_.end(),
+                                              [&](const Submix& s) { return s.name == originalSubmix_; });
+        const size_t found = scanned_.size() + (originalSubmix_.empty() || originalSeen ? 0 : 1);
+        if (last || found >= outputNames_.size() || rep >= kSubmixGiveUp ||
+            index + 1 >= 2 * static_cast<int>(outputNames_.size()))
+            finishSubmixScan();
+        else
+            scanSubmix(index + 1, rep, prev);
+    });
+}
+
+void CommandSequencer::findOriginalSubmix(size_t candidate) {
+    // Another submix is shown now, and TotalMix FX ignores right halves, so the first silent
+    // number that answers is the submix that was shown before the scan.
+    if (candidate >= silent_.size() || silent_[candidate] > scanned_.back().index) {
+        completeSubmixScan(false);
+        return;
+    }
+    const int index = silent_[candidate];
+    const uint64_t mark = seq_;
+    sendFloat(kSetSubmix, static_cast<float>(index));
+    expect("/1/labelSubmix", kSubmixReplyMs, "", true);
+    run([this, candidate, index, mark]() {
+        const Rx* r = received("/1/labelSubmix", mark);
+        if (!r || r->text.empty()) {
+            findOriginalSubmix(candidate + 1);
+            return;
+        }
+        scanned_.push_back({index, r->text});
+        std::sort(scanned_.begin(), scanned_.end(), [](const Submix& x, const Submix& y) { return x.index < y.index; });
+        completeSubmixScan(true);
+    });
+}
+
+void CommandSequencer::finishSubmixScan() {
+    if (scanned_.empty()) {
+        fail("TotalMix FX sent no submix names");
+        return;
+    }
+    for (const Submix& s : scanned_)
+        if (s.name == originalSubmix_) {
+            // Already seen: show it again.
+            sendFloat(kSetSubmix, static_cast<float>(s.index));
+            wait(kSettleMs);
+            completeSubmixScan(true);
+            return;
+        }
+    // The submix shown before did not answer: leave it, then look for it.
+    sendFloat(kSetSubmix, static_cast<float>(scanned_.front().index));
+    expect("/1/labelSubmix", kSubmixReplyMs, "", true);
+    run([this]() { findOriginalSubmix(0); });  // after that answer, so it is not taken for the original
+}
+
+void CommandSequencer::completeSubmixScan(bool restored) {
+    submixes_ = scanned_;
+    ++submixesVersion_;
+    result_ = "Learned " + std::to_string(submixes_.size()) + " submix names";
+    if (!restored) result_ += ". The submix shown before could not be selected again";
+    restorePage(1);
 }
 
 // ---- Running -------------------------------------------------------------------------------
