@@ -1,10 +1,12 @@
 #include "Accessibility.h"
 
 #include <wx/access.h>
+#include <wx/spinctrl.h>
 
 #include <windows.h>
 #include <initguid.h>  // define the PROPID_ACC_* GUIDs in this translation unit
 #include <oleacc.h>
+#include <commctrl.h>  // UDM_GETBUDDY
 
 #include <unordered_set>
 
@@ -92,12 +94,20 @@ void track(wxWindow* w, HWND hwnd) {
     w->Bind(wxEVT_DESTROY, [hwnd](wxWindowDestroyEvent& e) {
         if (annotated().erase(hwnd)) {
             if (IAccPropServices* svc = services()) {
-                MSAAPROPID props[] = {PROPID_ACC_NAME, PROPID_ACC_DESCRIPTION, PROPID_ACC_VALUE, PROPID_ACC_ROLE};
+                MSAAPROPID props[] = {PROPID_ACC_NAME, PROPID_ACC_DESCRIPTION, PROPID_ACC_HELP, PROPID_ACC_VALUE,
+                                      PROPID_ACC_ROLE};
                 svc->ClearHwndProps(hwnd, kClient, CHILDID_SELF, props, ARRAYSIZE(props));
             }
         }
         e.Skip();
     });
+}
+
+// On Windows a wxSpinCtrl is an up-down control (its HWND) plus a separate "buddy" edit, and
+// screen readers read the edit. wxWidgets keeps the buddy private; the up-down control names it.
+HWND spinBuddy(wxWindow* w, HWND hwnd) {
+    if (!dynamic_cast<wxSpinCtrl*>(w)) return nullptr;
+    return reinterpret_cast<HWND>(::SendMessageW(hwnd, UDM_GETBUDDY, 0, 0));
 }
 
 void annotate(wxWindow* w, const MSAAPROPID& prop, const wxString& text) {
@@ -106,6 +116,13 @@ void annotate(wxWindow* w, const MSAAPROPID& prop, const wxString& text) {
     if (!hwnd || !svc) return;
     svc->SetHwndPropStr(hwnd, kClient, CHILDID_SELF, prop, text.wc_str());
     track(w, hwnd);
+    if (HWND buddy = spinBuddy(w, hwnd)) {
+        svc->SetHwndPropStr(buddy, kClient, CHILDID_SELF, prop, text.wc_str());
+        // UI Automation's edit proxy reports MSAA help as HelpText; JAWS and NVDA read the
+        // description.
+        if (prop == PROPID_ACC_DESCRIPTION) svc->SetHwndPropStr(buddy, kClient, CHILDID_SELF, PROPID_ACC_HELP, text.wc_str());
+        track(w, buddy);
+    }
 }
 
 }  // namespace
