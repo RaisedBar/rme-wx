@@ -519,6 +519,15 @@ void MainFrame::onVoicePhrase(const wxString& text, double confidence) {
             appendLog("Voice: ignored, not a command");
         return;
     }
+    if (rme::voice::isWakeWordOnly(text.ToStdString(wxConvUTF8), settings_.wakeWord.ToStdString(wxConvUTF8))) {
+        if (sure)
+            announceStatus("Say a command after " + settings_.wakeWord + ", for example " + settings_.wakeWord +
+                               " snapshot 2",
+                           false);
+        else
+            appendLog("Voice: ignored, wake word alone with low confidence");
+        return;
+    }
     // A command shape heard without enough confidence: do nothing, but say so, so the user
     // knows to repeat it rather than waiting.
     if (!sure) {

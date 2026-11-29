@@ -200,7 +200,8 @@ Help > Voice Commands lists the commands.
   spoken. A command by number moves the mixer bank to start at that channel.
 - **Spoken feedback:** the screen reader says the command as soon as it is heard ("Input 5 pan
   center"), then the result when it is done ("Taurus 3 pan center", or why it failed). A phrase that
-  starts with the wake word but is not a command gets "Command not recognised". A command heard below
+  starts with the wake word but is not a command gets "Command not recognised". The wake word on its
+  own gets "Say a command after TotalMix, for example TotalMix snapshot 2". A command heard below
   the minimum confidence is not run and gets "Command not recognised, please repeat".
 - **FX send:** RME's table gives no curve for the FX send. The app tries values until TotalMix's own
   display string matches the requested dB, within 0.25 dB.

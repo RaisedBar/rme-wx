@@ -361,6 +361,11 @@ static void testVoiceParse() {
         CHECK(wakeWordForms("Hey Desk").size() == 1);
         const auto c2 = parseVoiceCommand("hey desk reverb on", names, "Hey Desk");
         CHECK(c2 && c2->action == Action::Reverb && c2->on);
+        CHECK(isWakeWordOnly("Total Mix", "TotalMix"));
+        CHECK(isWakeWordOnly("totalmix.", "TotalMix"));
+        CHECK(!isWakeWordOnly("Total Mix snapshot 2", "TotalMix"));
+        CHECK(!isWakeWordOnly("", "TotalMix"));
+        CHECK(!parseVoiceCommand("Total Mix", names, "TotalMix"));
     }
 
     CHECK(numberWords(0) == "zero" && numberWords(21) == "twenty one" && numberWords(40) == "forty" &&

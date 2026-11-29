@@ -76,6 +76,8 @@ std::optional<Command> parseVoiceCommand(const std::string& text, const std::vec
 
 // The ways a wake word can be heard, normalised: "TotalMix" -> {"total mix", "totalmix"}.
 std::vector<std::string> wakeWordForms(const std::string& wakeWord);
+// True when the phrase is the wake word and nothing else ("Total Mix").
+bool isWakeWordOnly(const std::string& text, const std::string& wakeWord = kDefaultWakeWord);
 
 // Spoken confirmation of a command before it runs: "Input 5 volume -10.0 dB", "Snapshot 3".
 std::string describe(const Command& c);

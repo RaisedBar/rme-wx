@@ -437,6 +437,9 @@ struct VoiceInput::Impl {
         // Only the first form ("total mix" for "TotalMix"): a joined word like "totalmix" has no
         // dictionary pronunciation, and its guessed one let "Mixer" match it.
         b.word(top, cmd, rme::voice::wakeWordForms(opt.wakeWord.ToStdString(wxConvUTF8)).front());
+        // The wake word alone (the user paused, or is unsure what to say): recognised so the user
+        // can be told to follow it with a command, instead of hearing nothing.
+        b.epsilon(cmd, nullptr);
 
         SPSTATEHANDLE snap = b.state(top);
         b.word(cmd, snap, "snapshot");

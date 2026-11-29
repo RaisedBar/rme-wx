@@ -401,6 +401,14 @@ std::vector<std::string> wakeWordForms(const std::string& wakeWord) {
     return out;  // the longer (split) form first
 }
 
+bool isWakeWordOnly(const std::string& text, const std::string& wakeWord) {
+    const std::string t = normalizePhrase(text);
+    if (t.empty()) return false;
+    for (const auto& form : wakeWordForms(wakeWord))
+        if (t == form) return true;
+    return false;
+}
+
 std::optional<Command> parseVoiceCommand(const std::string& text, const std::vector<NamedChannel>& names,
                                          const std::string& wakeWord) {
     Tokens t = split(normalizePhrase(text));
