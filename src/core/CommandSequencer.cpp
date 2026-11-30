@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 #include "Params.h"
@@ -30,6 +31,13 @@ std::optional<double> parseDisplayDb(const std::string& text) {
     const double v = std::strtod(s, &end);
     if (end == s) return std::nullopt;
     return v;
+}
+
+std::optional<double> parseLevelDb(const std::string& text) {
+    if (text.find("-oo") != std::string::npos || text.find("\xE2\x88\x9E") != std::string::npos ||
+        text.find("inf") != std::string::npos)
+        return CommandSequencer::kSilentDb;
+    return parseDisplayDb(text);
 }
 
 // ---- Script building ---------------------------------------------------------------------
@@ -112,6 +120,7 @@ void CommandSequencer::restorePage(int tmPage) {
 
 void CommandSequencer::fail(const std::string& text) {
     failed_ = true;
+    noiseListening_ = false;
     result_ = text;
     ops_.clear();
     inserted_.clear();
@@ -717,6 +726,168 @@ void CommandSequencer::completeSubmixScan(bool restored) {
     restorePage(1);
 }
 
+// ---- Noise scan ----------------------------------------------------------------------------
+//
+// Page 1 sends the level meters of the bank shown, so the scan shows each bank of each row in
+// turn and keeps the highest level of every strip. It moves with TotalMix's Previous / Next
+// bank buttons only: they stop at the ends of a row, so no channel number is ever sent.
+
+bool CommandSequencer::startNoiseScan(int userPage, int64_t listenMs, int64_t /*nowMs*/, std::string& error) {
+    if (!startScan(userPage, error)) return false;
+    noiseListenMs_ = std::clamp<int64_t>(listenMs, 200, 60000);
+    noiseListening_ = false;
+    noisePeaks_.clear();
+    noiseScanned_.clear();
+    recordOriginal([this]() { noiseRow(0); });
+    return true;
+}
+
+void CommandSequencer::noiseRow(int bus) {
+    if (bus > 2) {
+        noise_ = noiseScanned_;
+        ++noiseVersion_;
+        result_ = "Noise check finished, " + std::to_string(noise_.size()) + " channels checked";
+        restoreRowAndBank([this]() { restorePage(1); });
+        return;
+    }
+    sendFloat(std::string("/1/") + kBusParams[bus], 1.0f);
+    wait(kStepMs);
+    refreshBank([this, bus](const std::vector<std::string>& names) {
+        if (names.empty()) {
+            noiseRow(bus + 1);  // no channels on this row
+            return;
+        }
+        noiseFirstBank(bus, 0);
+    });
+}
+
+void CommandSequencer::noiseFirstBank(int bus, int presses) {
+    const uint64_t mark = seq_;
+    sendFloat("/1/bank-", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, bus, presses, mark]() {
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses)
+            noiseFirstBank(bus, presses + 1);
+        else
+            noiseBank(bus, 0);  // at the start of the row
+    });
+}
+
+void CommandSequencer::noiseBank(int bus, int presses) {
+    // Listen to the bank shown, then move on to the next one until the row ends.
+    run([this]() {
+        noisePeaks_.clear();
+        noiseListening_ = true;
+    });
+    wait(noiseListenMs_);
+    run([this, bus, presses]() {
+        noiseListening_ = false;
+        recordNoise(bus);
+        const uint64_t mark = seq_;
+        sendFloat("/1/bank+", 1.0f);
+        expect("/1/trackname1", kSubmixReplyMs, "", true);
+        wait(kSettleMs);
+        run([this, bus, presses, mark]() {
+            if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses)
+                noiseBank(bus, presses + 1);
+            else
+                noiseRow(bus + 1);
+        });
+    });
+}
+
+void CommandSequencer::recordNoise(int bus) {
+    // The last bank of a row can overlap the one before it: a strip already listed keeps the
+    // higher of its readings.
+    const auto bank = currentBank();
+    for (size_t k = 0; k < bank.size(); ++k) {
+        if (bank[k].empty()) continue;
+        NoiseReading r;
+        r.bus = static_cast<Bus>(bus);
+        r.name = bank[k];
+        for (const char* side : {"Left", "Right"}) {
+            const auto it = noisePeaks_.find("/1/level" + std::to_string(k + 1) + side + "Val");
+            if (it == noisePeaks_.end()) continue;
+            r.heard = true;
+            r.peakDb = std::max(r.peakDb, it->second);
+        }
+        const auto same = std::find_if(noiseScanned_.begin(), noiseScanned_.end(), [&](const NoiseReading& o) {
+            return o.bus == r.bus && o.name == r.name;
+        });
+        if (same == noiseScanned_.end()) {
+            noiseScanned_.push_back(r);
+        } else if (r.heard) {
+            same->heard = true;
+            same->peakDb = std::max(same->peakDb, r.peakDb);
+        }
+    }
+}
+
+namespace {
+using Reading = CommandSequencer::NoiseReading;
+
+std::string rowWord(Bus b) {
+    switch (b) {
+        case Bus::Input: return "Input";
+        case Bus::Playback: return "Playback";
+        default: return "Output";
+    }
+}
+
+std::string levelText(double db) {
+    if (db <= CommandSequencer::kSilentDb) return "silent";
+    char b[32];
+    std::snprintf(b, sizeof b, "%.1f dB", db);
+    return b;
+}
+
+std::string channels(size_t n) { return std::to_string(n) + (n == 1 ? " channel" : " channels"); }
+
+// Channels with level data, loudest first ('above': only those louder than the threshold).
+std::vector<Reading> loudestFirst(const std::vector<Reading>& readings, int thresholdDb, bool above) {
+    std::vector<Reading> out;
+    for (const auto& r : readings)
+        if (r.heard && (!above || r.peakDb > thresholdDb)) out.push_back(r);
+    std::stable_sort(out.begin(), out.end(), [](const Reading& a, const Reading& b) { return a.peakDb > b.peakDb; });
+    return out;
+}
+}  // namespace
+
+std::string noiseSummary(const std::vector<Reading>& readings, int thresholdDb) {
+    const std::string limit = std::to_string(thresholdDb) + " dB";
+    const auto loud = loudestFirst(readings, thresholdDb, true);
+    if (loud.empty()) return "No channel is louder than " + limit;
+    return channels(loud.size()) + " louder than " + limit + ". Loudest: " + rowWord(loud.front().bus) + " " +
+           loud.front().name + ", " + levelText(loud.front().peakDb);
+}
+
+std::string noiseReport(const std::vector<Reading>& readings, int thresholdDb) {
+    const std::string limit = std::to_string(thresholdDb) + " dB";
+    std::string out = "Noise check: channels louder than " + limit + " while nothing was playing.\n\n";
+    const auto loud = loudestFirst(readings, thresholdDb, true);
+    if (loud.empty()) {
+        out += "No channel is louder than " + limit + ".\n";
+    } else {
+        out += channels(loud.size()) + (loud.size() == 1 ? " is" : " are") + " louder than " + limit +
+               ", loudest first:\n";
+        for (const auto& r : loud) out += rowWord(r.bus) + " " + r.name + ": " + levelText(r.peakDb) + "\n";
+    }
+    std::vector<Reading> unheard;
+    for (const auto& r : readings)
+        if (!r.heard) unheard.push_back(r);
+    if (!unheard.empty()) {
+        out += "\n" + channels(unheard.size()) + " sent no level meter data, so " + (unheard.size() == 1 ? "it" : "they") + " could not be checked:\n";
+        for (const auto& r : unheard) out += rowWord(r.bus) + " " + r.name + "\n";
+    }
+    const auto all = loudestFirst(readings, thresholdDb, false);
+    if (!all.empty()) {
+        out += "\nAll " + channels(all.size()) + " with level data, loudest first:\n";
+        for (const auto& r : all) out += rowWord(r.bus) + " " + r.name + ": " + levelText(r.peakDb) + "\n";
+    }
+    return out;
+}
+
 // ---- Running -------------------------------------------------------------------------------
 
 void CommandSequencer::onReceive(const OscMessage& m) {
@@ -728,6 +899,16 @@ void CommandSequencer::onReceive(const OscMessage& m) {
         r.number = m.number();
     }
     if (m.hasString()) r.text = m.text();
+    if (noiseListening_ && m.hasString() && m.address.rfind("/1/level", 0) == 0 && m.address.size() > 3 &&
+        m.address.compare(m.address.size() - 3, 3, "Val") == 0) {
+        if (const auto db = parseLevelDb(m.text())) {
+            const auto it = noisePeaks_.find(m.address);
+            if (it == noisePeaks_.end())
+                noisePeaks_[m.address] = *db;
+            else
+                it->second = std::max(it->second, *db);
+        }
+    }
     // Level meters arrive on their own and say nothing about a page change.
     if (m.address.find("/level") == std::string::npos) pageSeq_[pageOf(m.address)] = seq_;
 }

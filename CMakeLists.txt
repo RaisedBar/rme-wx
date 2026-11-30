@@ -73,6 +73,7 @@ set(APP_SOURCES
     src/app/OscSettingsDialog.cpp src/app/OscSettingsDialog.h
     src/app/SettingsStore.cpp     src/app/SettingsStore.h
     src/app/ChangeAnnouncer.cpp   src/app/ChangeAnnouncer.h
+    src/app/NoiseCheckDialog.cpp src/app/NoiseCheckDialog.h
     src/app/VoiceSettingsDialog.cpp src/app/VoiceSettingsDialog.h
     src/app/VoiceInput.h
     src/app/Accessibility.h

@@ -60,6 +60,7 @@ private:
     void learnChannelNames();
     void learnSubmixNames(bool automatic = false);
     void learnSubmixNamesOnce();
+    void checkNoise();
     // Channel names for the parser: learned ones (with numbers) and the bank shown.
     std::vector<rme::voice::NamedChannel> voiceNames() const;
     void updateVoiceNames();
@@ -81,6 +82,7 @@ private:
     wxSplitterWindow* splitter_ = nullptr;
     wxNotebook* book_ = nullptr;
     MixerPanel* mixer_ = nullptr;
+    uint64_t noiseShown_ = 0;     // seq_.noiseVersion() last reported
     uint64_t submixesShown_ = 0;  // seq_.submixesVersion() last given to mixer_
     PagePanel* pages_[3] = {};  // pages 2, 3, 4
     wxTextCtrl* log_ = nullptr;

@@ -1,5 +1,6 @@
 // Minimal self-contained tests for TotalMixCore (no TotalMix FX needed).
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -29,6 +30,14 @@ static int g_failures = 0, g_checks = 0;
         }                                                                 \
     } while (0)
 
+static int strncasecmpPortable(const std::string& a, const std::string& b) {  // compares b.size() chars
+    for (size_t i = 0; i < b.size(); ++i) {
+        const int x = std::tolower(static_cast<unsigned char>(i < a.size() ? a[i] : 0));
+        const int y = std::tolower(static_cast<unsigned char>(b[i]));
+        if (x != y) return x - y;
+    }
+    return 0;
+}
 static bool near(double a, double b, double eps = 1e-3) { return std::fabs(a - b) <= eps; }
 
 static void testOscRoundTrip() {
@@ -146,6 +155,21 @@ static void testParams() {
     }
     // Spot checks against the RME table.
     CHECK(findParam(1, "mastervolume") && findParam(1, "mastervolume")->kind == Kind::Fader);
+    // Accessible names never repeat the group box's name.
+    for (const ParamDef& d : allParams()) {
+        const std::string a = accessibleLabel(d);
+        CHECK(!a.empty());
+        const std::string g = d.group + " ";
+        CHECK(a.size() < g.size() || strncasecmpPortable(a, g) != 0);
+        CHECK(!(a.size() == d.group.size() && strncasecmpPortable(a + " ", g) == 0));
+    }
+    CHECK(accessibleLabel(*findParam(3, "reverbEnable")) == "On");
+    CHECK(accessibleLabel(*findParam(3, "reverbTime")) == "Time");
+    CHECK(accessibleLabel(*findParam(2, "eqEnable")) == "On");
+    CHECK(accessibleLabel(*findParam(2, "trackname")) == "Name");
+    CHECK(accessibleLabel(*findParam(1, "globalMute")) == "Mute");
+    CHECK(accessibleLabel(*findParam(4, "reqGain3")) == "Gain");
+    CHECK(accessibleLabel(*findParam(2, "volume")) == "Volume");
     CHECK(findParam(2, "eqFreq3") && findParam(2, "eqFreq3")->kind == Kind::Freq);
     CHECK(findParam(2, "refLevel") && findParam(2, "refLevel")->maxValue == 3);
     CHECK(findParam(3, "snapshots/8/1") && findParam(3, "snapshots/8/1")->label == "Snapshot 1");
@@ -400,6 +424,8 @@ struct FakeTotalMix {
     int submix = 0;
     bool silent = false;
     bool crashed = false;  // a /setSubmix (seen on TotalMix FX) or /setBankStart value past the end
+    // Level meter display strings per row and channel; a channel not listed sends no meter.
+    std::map<int, std::string> meter[3];
     std::vector<OscMessage> outbox;
     std::vector<std::string> log;
 
@@ -462,6 +488,20 @@ struct FakeTotalMix {
         } else if (p == 3) {
             say("/3/reverbEnable", reverb);
             say("/3/echoEnable", echo);
+        }
+    }
+    // Page 1's level meters for the bank shown, as TotalMix FX sends them many times a second.
+    void sendMeters() {
+        if (silent || crashed || page != 1) return;
+        const auto s = strips();
+        for (int k = 0; k < 8; ++k) {
+            const int i = stripPos() + k;
+            if (i >= static_cast<int>(s.size())) break;
+            const auto it = meter[bus].find(s[i]);
+            if (it == meter[bus].end()) continue;
+            const std::string n = "/1/level" + std::to_string(k + 1);
+            sayText(n + "LeftVal", it->second);
+            sayText(n + "RightVal", "-oo");
         }
     }
     bool valid(int c) const { return c >= 0 && c < static_cast<int>(names[bus].size()) && !names[bus][c].empty(); }
@@ -533,6 +573,7 @@ struct SeqHarness {
             std::vector<OscMessage> in;
             in.swap(tm.outbox);
             for (const auto& m : in) seq.onReceive(m);
+            if (now % 100 == 0) tm.sendMeters();
             if (auto f = seq.tick(now)) return f;
         }
         return std::nullopt;
@@ -753,6 +794,56 @@ static void testSequencer() {
         CHECK(!h.tm.crashed);
         CHECK(f && f->ok && f->text == "Learned 10 submix names");
         CHECK(h.tm.submix == 4 && h.tm.bus == 2 && h.tm.bankStart == 4 && h.tm.page == 1);
+    }
+    {  // Noise scan: every strip of every row, the highest level of each, nothing else changed.
+        SeqHarness h;
+        setup(h);
+        for (int c = 0; c < 10; ++c) h.tm.meter[0][c] = "-oo";
+        h.tm.meter[0][2] = "-61.5";   // AN 3
+        h.tm.meter[0][9] = "-75.0";   // ADAT 2, in the last bank, which overlaps the first
+        h.tm.meter[1][1] = "-100.0";  // PB 2
+        h.tm.meter[1][0] = h.tm.meter[1][2] = "-oo";
+        h.tm.meter[2][0] = "-oo";     // Main; Phones sends no meter
+        h.tm.bankStart = 2;
+        h.tm.page = 2;
+        CHECK(h.seq.startNoiseScan(2, 1000, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(f && f->ok && f->text == "Noise check finished, 14 channels checked");
+        CHECK(h.seq.noiseVersion() == 1);
+        const auto& r = h.seq.noiseReadings();
+        CHECK(r.size() == 14);
+        auto find = [&](Bus b, const std::string& n) -> const CommandSequencer::NoiseReading* {
+            for (const auto& x : r)
+                if (x.bus == b && x.name == n) return &x;
+            return nullptr;
+        };
+        const auto* an3 = find(Bus::Input, "AN 3");
+        CHECK(an3 && an3->heard && near(an3->peakDb, -61.5));
+        const auto* adat2 = find(Bus::Input, "ADAT 2");
+        CHECK(adat2 && adat2->heard && near(adat2->peakDb, -75.0));
+        const auto* an12 = find(Bus::Input, "AN 1/2");
+        CHECK(an12 && an12->heard && an12->peakDb == CommandSequencer::kSilentDb);
+        const auto* pb2 = find(Bus::Playback, "PB 2");
+        CHECK(pb2 && pb2->heard && near(pb2->peakDb, -100.0));
+        const auto* phones = find(Bus::Output, "Phones");
+        CHECK(phones && !phones->heard);
+        CHECK(!r.empty() && r.front().name == "AN 1/2" && r.back().name == "Phones");  // row and strip order
+        CHECK(!h.tm.crashed);
+        CHECK(h.tm.bus == 0 && h.tm.bankStart == 2 && h.tm.page == 2);  // row, bank and page put back
+        bool numbers = false;
+        for (const auto& l : h.tm.log) numbers = numbers || l.rfind("/setBankStart", 0) == 0 || l.rfind("/setSubmix", 0) == 0;
+        CHECK(!numbers);  // only the row and bank buttons
+        CHECK(parseLevelDb("-oo") == CommandSequencer::kSilentDb);
+        CHECK(parseLevelDb("-42.5") && near(*parseLevelDb("-42.5"), -42.5));
+        CHECK(!parseLevelDb("OVR"));
+        CHECK(noiseSummary(r, -80) == "2 channels louder than -80 dB. Loudest: Input AN 3, -61.5 dB");
+        CHECK(noiseSummary(r, -50) == "No channel is louder than -50 dB");
+        const std::string rep = noiseReport(r, -80);
+        CHECK(rep.find("2 channels are louder than -80 dB, loudest first:\nInput AN 3: -61.5 dB\nInput ADAT 2: -75.0 dB\n") !=
+              std::string::npos);
+        CHECK(rep.find("1 channel sent no level meter data, so it could not be checked:\nOutput Phones\n") != std::string::npos);
+        CHECK(rep.find("All 13 channels with level data, loudest first:\nInput AN 3: -61.5 dB\n") != std::string::npos);
+        CHECK(rep.find("Playback PB 2: -100.0 dB\nInput AN 1/2: silent\n") != std::string::npos);
     }
     {  // Submix scan with no reply: fails and keeps the old list.
         SeqHarness h;

@@ -85,6 +85,7 @@
     <ClCompile Include="Accessibility_msw.cpp" />
     <ClCompile Include="Announce_msw.cpp" />
     <ClCompile Include="VoiceInput_msw.cpp" />
+    <ClCompile Include="NoiseCheckDialog.cpp" />
     <ClCompile Include="VoiceSettingsDialog.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -100,6 +101,7 @@
     <ClInclude Include="AppContext.h" />
     <ClInclude Include="Accessibility.h" />
     <ClInclude Include="VoiceInput.h" />
+    <ClInclude Include="NoiseCheckDialog.h" />
     <ClInclude Include="VoiceSettingsDialog.h" />
   </ItemGroup>
   <ItemGroup>

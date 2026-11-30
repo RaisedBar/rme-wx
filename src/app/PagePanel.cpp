@@ -17,8 +17,22 @@ PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page)
             wrap->Add(bus_->sizer(), 0, wxALL, FromDIP(4));
             continue;
         }
-        auto* box = new wxStaticBoxSizer(wxVERTICAL, this, wxString::FromUTF8(group));
-        wxWindow* sb = box->GetStaticBox();
+        // Channel Settings' Fader and Settings groups have no group box: their names say nothing
+        // useful, and screen readers would say them before every control moved into. A plain
+        // heading shows the group on screen instead.
+        const bool unboxed = page == 2 && (group == "Fader" || group == "Settings");
+        wxSizer* box = nullptr;
+        wxWindow* sb = this;
+        if (unboxed) {
+            box = new wxBoxSizer(wxVERTICAL);
+            auto* heading = new wxStaticText(this, wxID_ANY, wxString::FromUTF8(group));
+            heading->SetFont(heading->GetFont().Bold());
+            box->Add(heading, 0, wxLEFT | wxTOP, FromDIP(4));
+        } else {
+            auto* boxed = new wxStaticBoxSizer(wxVERTICAL, this, wxString::FromUTF8(group));
+            sb = boxed->GetStaticBox();
+            box = boxed;
+        }
         auto* grid = new wxFlexGridSizer(3, 0, 0);
         grid->AddGrowableCol(1);
         for (const rme::ParamDef* d : params) {
@@ -31,6 +45,19 @@ PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page)
     }
     SetSizer(wrap);
     FitInside();
+
+    // Channel Settings and Room EQ are about one channel: their controls' names start with the
+    // channel name ("AN 1 Volume"), except in the Channel box, whose name field shows it.
+    if (page == 2 || page == 4) {
+        ParamControl* nameField = nullptr;
+        for (const auto& c : controls_)
+            if (c->def().name == "trackname") nameField = c.get();
+        if (nameField)
+            nameField->onTextChanged = [this](const wxString& name) {
+                for (const auto& c : controls_)
+                    if (c->def().group != "Channel") c->setAccessiblePrefix(name);
+            };
+    }
 }
 
 PagePanel::~PagePanel() = default;

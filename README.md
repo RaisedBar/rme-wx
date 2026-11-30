@@ -132,6 +132,13 @@ once Voice > Learn Channel Names has run.
   and the new row is spoken. Ctrl+Shift+I / P / O jump to a row directly.
 - Ctrl+Shift+L speaks the level of the strip with the focus, or of the channel on Channel Settings.
   Levels are never announced on their own.
+- Mixer > Check for Noise finds channels that make noise (hum, hiss, buzz) while nothing is playing.
+  Stop playback first. Choose the level to report above (default -80 dB) and how long to listen to
+  each bank (default 2 seconds). TotalMix Access shows every bank of the Inputs, Playbacks and Outputs
+  rows in turn, using only TotalMix's row and bank buttons, and keeps the highest level meter reading of
+  each channel. It then puts the row, bank and page back, speaks a summary and opens a report: the
+  channels above the level, loudest first, then any channel without level data, then every channel
+  checked. The report is plain text and can be copied. Changing the page cancels the check.
 - Connection problems and results go to the status bar and the OSC log, and are also spoken. These
   include: port in use, no reply from TotalMix FX (with the cause and what to do; see below), receiving
   data, and data stopping.

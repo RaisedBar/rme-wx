@@ -6,6 +6,7 @@
 
 #include "Accessibility.h"
 #include "MixerPanel.h"
+#include "NoiseCheckDialog.h"
 #include "OscSettingsDialog.h"
 #include "PagePanel.h"
 #include "Params.h"
@@ -30,6 +31,7 @@ enum {
     ID_TrackNext,
     ID_SpeakLevels,
     ID_LearnSubmixes,
+    ID_CheckNoise,
     ID_Page1,
     ID_Page4 = ID_Page1 + 3,
     ID_ShowLog,
@@ -154,6 +156,7 @@ void MainFrame::buildMenu() {
     mix->AppendSeparator();
     mix->Append(ID_SpeakLevels, "Speak &Levels\tCtrl+Shift+L");
     mix->Append(ID_LearnSubmixes, "Learn &Submix Names");
+    mix->Append(ID_CheckNoise, "Check for Nois&e...");
 
     auto* voice = new wxMenu;
     voiceItem_ = voice->AppendCheckItem(ID_VoiceToggle, "&Voice Control\tCtrl+Shift+V");
@@ -218,6 +221,7 @@ void MainFrame::buildMenu() {
     }, ID_BankPrev, ID_TrackNext);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { speakLevels(); }, ID_SpeakLevels);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnSubmixNames(); }, ID_LearnSubmixes);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkNoise(); }, ID_CheckNoise);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) { showPage(e.GetId() - ID_Page1 + 1); }, ID_Page1, ID_Page4);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (e.IsChecked() && !splitter_->IsSplit())
@@ -290,7 +294,7 @@ void MainFrame::ensureMixer() {
 void MainFrame::onPageChanged() {
     if (seq_.busy()) {
         seq_.cancel();
-        announceStatus("Voice command cancelled", false);
+        announceStatus("Cancelled: changing the page stops the command or check in progress", false);
     }
     // TotalMix FX sends one page at a time; selecting a page makes it re-send that page.
     quietUntil_ = nowMs() + kQuietMs;
@@ -402,7 +406,20 @@ void MainFrame::onTimer(wxTimerEvent&) {
     if (const auto done = seq_.tick(now)) {
         voiceQuietUntil_ = now + kVoiceQuietMs;
         quietUntil_ = now + kQuietMs;
-        announceStatus(wxString::FromUTF8(done->text), !done->ok);
+        if (done->ok && seq_.noiseVersion() != noiseShown_) {
+            noiseShown_ = seq_.noiseVersion();
+            const auto& readings = seq_.noiseReadings();
+            announceStatus("Noise check finished. " +
+                               wxString::FromUTF8(rme::voice::noiseSummary(readings, settings_.noiseThresholdDb)),
+                           false);
+            const wxString report = wxString::FromUTF8(rme::voice::noiseReport(readings, settings_.noiseThresholdDb));
+            CallAfter([this, report]() {
+                NoiseReportDialog dlg(this, report);
+                dlg.ShowModal();
+            });
+        } else {
+            announceStatus(wxString::FromUTF8(done->text), !done->ok);
+        }
         updateVoiceNames();
         const int limits[3] = {seq_.channelLimit(rme::voice::Bus::Input), seq_.channelLimit(rme::voice::Bus::Playback),
                                seq_.channelLimit(rme::voice::Bus::Output)};
@@ -597,6 +614,32 @@ void MainFrame::learnSubmixNames(bool automatic) {
     }
     // On connecting, only the result is spoken, after the connection message.
     if (!automatic) announceStatus("Learning submix names from TotalMix FX", false);
+}
+
+void MainFrame::checkNoise() {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return;
+    }
+    if (seq_.busy()) {
+        announceStatus("Still working on the last command. Try again when it has finished.", true);
+        return;
+    }
+    NoiseCheckDialog dlg(this, settings_.noiseThresholdDb, settings_.noiseListenSeconds);
+    if (dlg.ShowModal() != wxID_OK) return;
+    settings_.noiseThresholdDb = dlg.thresholdDb();
+    settings_.noiseListenSeconds = dlg.listenSeconds();
+    wxString saveErr;
+    if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+    std::string err;
+    if (!seq_.startNoiseScan(currentPage(), settings_.noiseListenSeconds * 1000LL, nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    announceStatus(wxString::Format("Checking for noise, %d seconds for each bank. Keep everything quiet until the "
+                                    "report opens.",
+                                    settings_.noiseListenSeconds),
+                   false);
 }
 
 void MainFrame::learnSubmixNamesOnce() {
