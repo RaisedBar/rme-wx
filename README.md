@@ -14,14 +14,19 @@ same audit script.
 
 ## Building (Windows, Visual Studio 2022)
 
-wxWidgets comes from **this computer's vcpkg installation in classic mode**. The build uses
-`C:\Users\tim\vcpkg\installed\x64-windows`, which holds wxWidgets 3.3.3. It needs the MSBuild integration
-(`vcpkg integrate install`, already done on this machine). On another computer, run:
+wxWidgets comes from vcpkg in classic mode, installed into this project's own folder,
+`vcpkg_installed\` (not committed; `Directory.Build.props` points the build there). It needs the
+MSBuild integration (`vcpkg integrate install`, already done on this machine). From the project
+folder, in a Command Prompt, run:
 
 ```
-vcpkg install wxwidgets:x64-windows
+vcpkg install wxwidgets:x64-windows --x-install-root=%CD%\vcpkg_installed
 vcpkg integrate install
 ```
+
+Don't install wxWidgets into vcpkg's shared `installed\` folder. The MSBuild integration applies to
+every project on the computer and links all of the libraries there, so projects that build their own
+wxWidgets would get vcpkg's copy as well.
 
 Then open `TotalMixAccess.sln`, pick `Debug|x64` or `Release|x64` and build. From the command line:
 
