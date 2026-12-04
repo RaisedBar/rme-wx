@@ -119,7 +119,9 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
         def_.kind != Kind::Freq)
         spacer2_ = new wxStaticText(parent, wxID_ANY, "");
 
-    a11y::setName(ctrl_, accessibleName());
+    // Never repeats the name of the group box around it, which screen readers say first: in a
+    // mixer strip that is the channel name, elsewhere the group (see rme::accessibleLabel).
+    a11y::setName(ctrl_, wxString::FromUTF8(rme::accessibleLabel(def_)));
     if (!def_.help.empty() && def_.kind != Kind::Level) a11y::setDescription(ctrl_, wxString::FromUTF8(def_.help));
     updateReadout();
 
@@ -161,13 +163,16 @@ bool ParamControl::owns(const wxWindow* w) const {
     return false;
 }
 
-void ParamControl::setNamePrefix(const wxString& prefix) {
-    if (prefix == prefix_) return;
-    prefix_ = prefix;
-    a11y::setName(ctrl_, accessibleName());
+void ParamControl::setNamePrefix(const wxString& prefix) { prefix_ = prefix; }
+
+void ParamControl::setAccessiblePrefix(const wxString& prefix) {
+    if (prefix == a11yPrefix_) return;
+    a11yPrefix_ = prefix;
+    const wxString label = wxString::FromUTF8(rme::accessibleLabel(def_));
+    a11y::setName(ctrl_, prefix.empty() ? label : prefix + " " + label);
 }
 
-wxString ParamControl::accessibleName() const {
+wxString ParamControl::announcedName() const {
     const wxString label = wxString::FromUTF8(def_.label);
     return prefix_.empty() ? label : prefix_ + " " + label;
 }
@@ -320,11 +325,11 @@ void ParamControl::onValue(float v) {
     if (!changed || first) return;
     const wxString key = wxString::FromUTF8(address_);
     if (!echo && mayAnnounce()) {
-        ctx_.announceChange(key, accessibleName() + " " + displayText());
+        ctx_.announceChange(key, announcedName() + " " + displayText());
         remoteAnnounced_ = true;
     } else if (echo && (check_ || toggle_)) {
         // TotalMix FX did not accept our change (e.g. 48V on a channel without phantom power).
-        ctx_.announceChange(key, accessibleName() + " " + displayText());
+        ctx_.announceChange(key, announcedName() + " " + displayText());
     }
 }
 
@@ -334,8 +339,9 @@ void ParamControl::onText(const std::string& t) {
     if (text_) {
         if (s == text_->GetValue()) return;
         text_->ChangeValue(s);
+        if (onTextChanged) onTextChanged(s);
         if (mayAnnounce() && !s.empty())
-            ctx_.announceChange(key, def_.name == "trackname" ? s : accessibleName() + " " + s);
+            ctx_.announceChange(key, def_.name == "trackname" ? s : announcedName() + " " + s);
         return;
     }
     if (def_.kind == Kind::Level) {
@@ -359,6 +365,6 @@ void ParamControl::onText(const std::string& t) {
             (def_.readout == Readout::Selection && valDisplay().CmpNoCase(localText()) != 0))
             ctx_.announceChange(key, valDisplay());
     } else if (remoteAnnounced_) {
-        ctx_.announceChange(key, accessibleName() + " " + valDisplay());  // replaces the waiting one
+        ctx_.announceChange(key, announcedName() + " " + valDisplay());  // replaces the waiting one
     }
 }

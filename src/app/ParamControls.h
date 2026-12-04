@@ -3,8 +3,10 @@
 // control (direct values), read-only text (names, states) or static text (level meters).
 //
 // Accessibility:
-// - The accessible name is the parameter label, with an optional prefix (the channel name in
-//   mixer strips, where every strip has the same controls).
+// - The accessible name is the parameter label (on Channel Settings, after the channel name). In mixer strips the channel name is not part
+//   of it: the strip's group box gives it, and screen readers already say that, so it would be
+//   said twice. Announced changes do start with the channel name (setNamePrefix), because
+//   they can come from any strip.
 // - A slider's accessible value is the displayed text ("-5.5 dB", "L20", "Bell"), not the
 //   slider position. The text is computed locally where the scale is known and replaced by
 //   TotalMix FX's own display string ("Val") when it arrives.
@@ -42,8 +44,14 @@ public:
     wxWindow* control() const { return ctrl_; }
     bool owns(const wxWindow* w) const;
 
+    // Put in front of the name in announced changes ("AN 1 Mute on"), not in the accessible name.
     void setNamePrefix(const wxString& prefix);
-    wxString accessibleName() const;
+    // Put in front of the accessible name: the channel name on Channel Settings ("AN 1 Volume"),
+    // where every control is about the one channel shown.
+    void setAccessiblePrefix(const wxString& prefix);
+    // Called when a text control shows new text from TotalMix FX (e.g. the channel name).
+    std::function<void(const wxString&)> onTextChanged;
+    wxString announcedName() const;
     wxString displayText() const;
     void show(bool show);
     // Forget values received so far (e.g. the bank moved on to other channels).
@@ -68,6 +76,7 @@ private:
     rme::ParamDef def_;
     std::string address_;
     wxString prefix_;
+    wxString a11yPrefix_;
 
     wxStaticText* label_ = nullptr;   // may be null (check boxes, buttons)
     wxWindow* spacer_ = nullptr;      // empty first grid cell for check boxes / buttons

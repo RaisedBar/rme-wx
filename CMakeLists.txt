@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.21)
 
-project(TotalMixAccess VERSION 0.1.0 LANGUAGES CXX)
+project(TotalMixAccess VERSION 0.2.0 LANGUAGES CXX)
 if(APPLE)
     enable_language(OBJCXX)
 endif()
@@ -73,6 +73,7 @@ set(APP_SOURCES
     src/app/OscSettingsDialog.cpp src/app/OscSettingsDialog.h
     src/app/SettingsStore.cpp     src/app/SettingsStore.h
     src/app/ChangeAnnouncer.cpp   src/app/ChangeAnnouncer.h
+    src/app/NoiseCheckDialog.cpp src/app/NoiseCheckDialog.h
     src/app/VoiceSettingsDialog.cpp src/app/VoiceSettingsDialog.h
     src/app/VoiceInput.h
     src/app/Accessibility.h

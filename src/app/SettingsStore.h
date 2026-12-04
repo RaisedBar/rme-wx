@@ -29,6 +29,11 @@ struct Settings {
     // A specific microphone by name; empty = any headset.
     wxString voiceDevice;
 
+    // Mixer > Check for Noise: channels louder than this (dB) are reported, after listening
+    // to each bank for this many seconds.
+    int noiseThresholdDb = -80;
+    int noiseListenSeconds = 2;
+
     bool sameConnection(const Settings& o) const {
         return host == o.host && sendPort == o.sendPort && receivePort == o.receivePort;
     }

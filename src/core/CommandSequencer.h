@@ -54,6 +54,22 @@ public:
     // Selects each submix in turn (/setSubmix 0, 1, ...) to learn the submix names that TotalMix
     // FX sends back, then selects the submix that was shown before.
     bool startSubmixScan(int userPage, int64_t nowMs, std::string& error);
+    // Listens to the level meters of every channel on every row, one bank at a time for
+    // 'listenMs' each, to find channels that make noise while nothing is playing. It only uses
+    // the row and bank buttons, which stop at the ends of a row, and puts row, bank and page back.
+    bool startNoiseScan(int userPage, int64_t listenMs, int64_t nowMs, std::string& error);
+
+    static constexpr double kSilentDb = -1e9;  // a level meter showing minus infinity
+    struct NoiseReading {
+        Bus bus = Bus::Input;
+        std::string name;
+        bool heard = false;         // level meter data arrived for the channel
+        double peakDb = kSilentDb;  // the highest level seen, left or right
+    };
+    // The channels the last noise scan listened to, in row and strip order.
+    const std::vector<NoiseReading>& noiseReadings() const { return noise_; }
+    // Counts up each time a noise scan finishes.
+    uint64_t noiseVersion() const { return noiseVersion_; }
 
     void onReceive(const OscMessage& m);
 
@@ -147,6 +163,10 @@ private:
     bool isLastOutput(const std::string& label) const;
     void findOriginalSubmix(size_t candidate);
     void completeSubmixScan(bool restored);
+    void noiseRow(int bus);
+    void noiseFirstBank(int bus, int presses);
+    void noiseBank(int bus, int presses);
+    void recordNoise(int bus);
 
     void learn(Bus bus, int number, const std::string& name);
 
@@ -181,7 +201,25 @@ private:
     std::string rowLast_[3];              // the last strip
     int lastChannel_[3] = {};             // its channel number, once a name scan has reached it
     uint64_t submixesVersion_ = 0;
+
+    // Noise scan.
+    int64_t noiseListenMs_ = 2000;
+    bool noiseListening_ = false;
+    std::map<std::string, double> noisePeaks_;  // "/1/level3LeftVal" -> highest dB while listening
+    std::vector<NoiseReading> noise_;           // the last finished scan
+    std::vector<NoiseReading> noiseScanned_;    // collected during a scan
+    uint64_t noiseVersion_ = 0;
 };
+
+// The dB value of a level meter display string; kSilentDb for minus infinity, nothing if it is
+// not a level.
+std::optional<double> parseLevelDb(const std::string& text);
+
+// The noise scan's report as plain text that reads well in order: the channels louder than
+// 'thresholdDb', loudest first; the channels without level data; then every channel.
+std::string noiseReport(const std::vector<CommandSequencer::NoiseReading>& readings, int thresholdDb);
+// One sentence for the screen reader: "2 channels louder than -80 dB. Loudest: Input AN 3, -61.5 dB".
+std::string noiseSummary(const std::vector<CommandSequencer::NoiseReading>& readings, int thresholdDb);
 
 // The dB value of a TotalMix FX display string ("-12.3", "+0.0 dB", "-oo"); nothing if not a
 // number. Minus infinity comes back as kFaderMinDb.

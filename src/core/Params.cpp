@@ -1,6 +1,7 @@
 #include "Params.h"
 
 #include <algorithm>
+#include <cctype>
 
 namespace rme {
 
@@ -311,6 +312,29 @@ int pageOf(const std::string& address) {
     if (address.size() >= 3 && address[0] == '/' && address[1] >= '1' && address[1] <= '9' && address[2] == '/')
         return address[1] - '0';
     return 0;
+}
+
+std::string accessibleLabel(const ParamDef& d) {
+    const std::string& label = d.label;
+    const std::string& group = d.group;
+    auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+    bool starts = !group.empty() && label.size() >= group.size();
+    for (size_t i = 0; starts && i < group.size(); ++i) starts = lower(label[i]) == lower(group[i]);
+    if (!starts) return label;
+    if (label.size() == group.size()) {
+        switch (d.kind) {
+            case Kind::Toggle:
+            case Kind::OnOff:
+            case Kind::ToggleButton: return "On";
+            case Kind::Text: return "Name";
+            default: return label;
+        }
+    }
+    if (label[group.size()] != ' ') return label;  // "Echoes" in "Echo": not the same word
+    std::string rest = label.substr(group.size() + 1);
+    if (rest.empty()) return label;
+    rest[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(rest[0])));
+    return rest;
 }
 
 bool splitValSuffix(const std::string& address, std::string& base) {

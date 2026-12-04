@@ -226,12 +226,25 @@ void MixerPanel::buildStrips(int count) {
             if (c.def().kind == Kind::Lin) c.control()->SetMinSize(FromDIP(wxSize(90, -1)));
         }
         s->settings = new wxButton(sb, wxID_ANY, "Settings");
-        a11y::setDescription(s->settings, "Opens this channel in the Channel Settings tab");
         Strip* raw = s.get();
         s->settings->Bind(wxEVT_BUTTON, [this, raw](wxCommandEvent&) {
             if (onOpenSettings) onOpenSettings(raw->n - 1, displayName(*raw));
         });
         s->box->Add(s->settings, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, pad);
+
+        // Volume and pan are used most, so they come first in the tab order; the layout is unchanged.
+        wxWindow* volume = nullptr;
+        wxWindow* pan = nullptr;
+        for (const auto& c : s->controls) {
+            if (c->def().name == "volume") volume = c->control();
+            if (c->def().name == "pan") pan = c->control();
+        }
+        const wxWindowList& kids = sb->GetChildren();
+        if (volume && pan && !kids.empty()) {
+            wxWindow* first = kids.GetFirst()->GetData();
+            if (first != volume) volume->MoveBeforeInTabOrder(first);
+            pan->MoveAfterInTabOrder(volume);
+        }
 
         s->nameAddress = rme::stripAddress("trackname", n);
         ControlRegistry::Target t;
@@ -277,7 +290,8 @@ void MixerPanel::setStripName(Strip& s, const std::string& text) {
     const wxString shown = displayName(s);
     s.box->GetStaticBox()->SetLabel(shown);
     for (auto& c : s.controls) c->setNamePrefix(shown);
-    a11y::setName(s.settings, shown + " Settings");
+    // The group box gives the channel name; the button needs no copy of it.
+    a11y::setDescription(s.settings, "Opens " + shown + " in the Channel Settings tab");
     if (changed && !text.empty()) announceBank();
 }
 

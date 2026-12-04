@@ -64,6 +64,11 @@ const std::vector<ParamDef>& allParams();
 std::vector<const ParamDef*> paramsForPage(int page);
 std::vector<std::string> groupsForPage(int page);
 const ParamDef* findParam(int page, const std::string& name);
+// The control's accessible name. Screen readers say the name of the group box around a control
+// before the control's own name, so a label that starts with the group's name drops it:
+// "Reverb time" in the Reverb box is "Time", "Band 3 gain" in Band 3 is "Gain". A label that is
+// only the group's name becomes "On" (check boxes) or "Name" (the channel name field).
+std::string accessibleLabel(const ParamDef& d);
 
 // ---- Page 1 channel strips ---------------------------------------------------------------
 struct StripParamDef {

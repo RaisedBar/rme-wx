@@ -17,6 +17,7 @@
 //   <Log incoming="1" levels="0"/>
 //   <Announcements debounceSeconds="0.05"/>      <!-- 0 to 5 seconds -->
 //   <Voice enabled="0" wakeWord="TotalMix" minConfidence="0.5" device=""/>
+//   <NoiseCheck thresholdDb="-80" listenSeconds="2"/>
 // </TotalMixAccess>
 
 namespace {
@@ -107,6 +108,10 @@ bool SettingsStore::load(Settings& out, wxString& error) {
             s.voiceMinConfidence = v;
         s.voiceDevice = voice->GetAttribute("device").Trim().Trim(false);
     }
+    if (wxXmlNode* noise = findChild(root, "NoiseCheck")) {
+        attrLong(noise, "thresholdDb", -140, 0, s.noiseThresholdDb);
+        attrLong(noise, "listenSeconds", 1, 10, s.noiseListenSeconds);
+    }
     out = s;
     return true;
 }
@@ -143,6 +148,11 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     voice->AddAttribute("wakeWord", in.wakeWord);
     voice->AddAttribute("minConfidence", wxString::FromCDouble(in.voiceMinConfidence));
     voice->AddAttribute("device", in.voiceDevice);
+    addComment(root, " Mixer > Check for Noise: report channels louder than thresholdDb (-140 to 0), listening to each "
+                     "bank for listenSeconds (1 to 10). ");
+    wxXmlNode* noise = addElement(root, "NoiseCheck");
+    noise->AddAttribute("thresholdDb", wxString::Format("%d", in.noiseThresholdDb));
+    noise->AddAttribute("listenSeconds", wxString::Format("%d", in.noiseListenSeconds));
 
     // Write to a temporary file and rename, so an interrupted save cannot corrupt the file.
     wxLogNull quiet;
