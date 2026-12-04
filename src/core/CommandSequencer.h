@@ -85,6 +85,9 @@ public:
     // Names learned while selecting channels by number and during name scans.
     std::vector<NamedChannel> learnedNames() const;
     void setLearnedNames(const std::vector<NamedChannel>& names);
+    // A channel was renamed: 'name' replaces the one learned for it. An empty name (TotalMix's
+    // default, which is not known here) forgets the channel until it is learned again.
+    void renameLearned(Bus bus, int number, const std::string& name);
     // Counts up each time learnedNames() changes.
     uint64_t namesVersion() const { return namesVersion_; }
 

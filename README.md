@@ -139,6 +139,17 @@ once Voice > Learn Channel Names has run.
   each channel. It then puts the row, bank and page back, speaks a summary and opens a report: the
   channels above the level, loudest first, then any channel without level data, then every channel
   checked. The report is plain text and can be copied. Changing the page cancels the check.
+- Mixer > Rename Channel (F2) renames the channel of the strip with the focus, or the channel on
+  Channel Settings. TotalMix FX ignores names sent over OSC, so the rename goes through a Quick
+  Workspace. First save your current setup to a Quick Workspace in TotalMix FX. TotalMix Access then
+  writes the new name (at most 11 characters; empty gives back the default name) into that workspace
+  file (`%LOCALAPPDATA%\TotalMixFX\preset<n>.tmws`, Windows only), keeps the old file as
+  `preset<n>.tmws.bak`, and sends `/loadQuickWorkspace` so that TotalMix FX loads it. It finds the
+  channel by its number, so Voice > Learn Channel Names must have run in this session. It refuses if the
+  workspace's names for learned channels differ from what TotalMix FX shows, because loading an older
+  workspace would bring back an older mix. Loading a workspace moves TotalMix FX to the Inputs row, so
+  TotalMix Access then puts back the row, bank, Channel Settings channel and focus, and checks that the
+  new name appears.
 - Connection problems and results go to the status bar and the OSC log, and are also spoken. These
   include: port in use, no reply from TotalMix FX (with the cause and what to do; see below), receiving
   data, and data stopping.

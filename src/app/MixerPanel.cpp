@@ -340,6 +340,16 @@ void MixerPanel::takeFocus() {
             }
 }
 
+wxString MixerPanel::stripNameAt(const wxWindow* focus, bool& inStrip) const {
+    inStrip = false;
+    for (const auto& s : strips_) {
+        if (!focus || !s->box->GetStaticBox()->IsDescendant(const_cast<wxWindow*>(focus))) continue;
+        inStrip = true;
+        return s->name;
+    }
+    return {};
+}
+
 wxString MixerPanel::levelSummary(const wxWindow* focus) const {
     for (const auto& s : strips_) {
         if (!focus || !s->box->GetStaticBox()->IsDescendant(const_cast<wxWindow*>(focus))) continue;

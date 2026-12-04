@@ -17,6 +17,7 @@
 #include "Scale.h"
 #include "UdpSocket.h"
 #include "VoiceCommand.h"
+#include "Workspace.h"
 
 using namespace rme;
 
@@ -856,6 +857,87 @@ static void testSequencer() {
     }
 }
 
+static void testRenameLearned() {
+    voice::CommandSequencer seq([](const OscMessage&) {});
+    seq.setLearnedNames({{voice::Bus::Playback, 71, "MA 41/42"}, {voice::Bus::Input, 5, "Voyager"}});
+    const uint64_t v = seq.namesVersion();
+    seq.renameLearned(voice::Bus::Playback, 71, "Rename Test");
+    CHECK(seq.namesVersion() > v);
+    bool found = false;
+    for (const auto& n : seq.learnedNames())
+        if (n.bus == voice::Bus::Playback && n.number == 71) found = n.name == "Rename Test";
+    CHECK(found);
+    seq.renameLearned(voice::Bus::Playback, 71, "");
+    CHECK(seq.learnedNames().size() == 1);
+    CHECK(seq.learnedNames()[0].name == "Voyager");
+}
+
+static void testWorkspace() {
+    namespace ws = rme::workspace;
+    // The layout of a TotalMix FX workspace: window state first (which also has "Name" entries),
+    // then the device with its Inputs, Playbacks and Outputs sections.
+    const std::string original =
+        "<Windows>\n\t<Frame0>\n\t\t<Cache0>\n\t\t\t<val e=\"Name 04\" v=\"Voyager\"/>\n\t\t</Cache0>\n"
+        "\t</Frame0>\n</Windows>\n<FirefaceUFX+1>\n\t<FirefaceUFX+1>\n"
+        "\t\t<Inputs>\n\t\t\t<val e=\"Stereo 04\" v=\"1.00,\"/>\n\t\t\t<val e=\"Name 04\" v=\"Voyager\"/>\n"
+        "\t\t\t<val e=\"Name 05\" v=\"\"/>\n\t\t</Inputs>\n"
+        "\t\t<Playbacks>\n\t\t\t<val e=\"Name 04\" v=\"\"/>\n\t\t\t<val e=\"Name 70\" v=\"\"/>\n\t\t</Playbacks>\n"
+        "\t\t<Outputs>\n\t\t\t<val e=\"Name 04\" v=\"Voyager\"/>\n\t\t\t<val e=\"Name 07\" v=\"A &amp; B\"/>\n"
+        "\t\t</Outputs>\n\t</FirefaceUFX+1>\n</FirefaceUFX+1>\n";
+    std::string doc = original, name, err;
+
+    CHECK(std::string(ws::sectionName(1)) == "Playbacks");
+    CHECK(ws::readChannelName(doc, 0, 4, name, err) && name == "Voyager");
+    CHECK(ws::readChannelName(doc, 1, 70, name, err) && name.empty());  // default name
+    CHECK(ws::readChannelName(doc, 2, 7, name, err) && name == "A & B");
+    CHECK(!ws::readChannelName(doc, 1, 5, name, err) && err.find("Playbacks channel 6") != std::string::npos);
+    CHECK(!ws::readChannelName(doc, 3, 0, name, err));
+
+    // Renaming changes that one value and nothing else.
+    CHECK(ws::setChannelName(doc, 1, 70, "Rename Test", err));
+    std::string expected = original;
+    const std::string from = "<val e=\"Name 70\" v=\"\"/>";
+    expected.replace(expected.find(from), from.size(), "<val e=\"Name 70\" v=\"Rename Test\"/>");
+    CHECK(doc == expected);
+    CHECK(ws::readChannelName(doc, 1, 70, name, err) && name == "Rename Test");
+    // Only the Inputs entry changes, not the window cache or the Outputs entry of the same number.
+    CHECK(ws::setChannelName(doc, 0, 4, "Moog", err));
+    CHECK(ws::readChannelName(doc, 0, 4, name, err) && name == "Moog");
+    CHECK(ws::readChannelName(doc, 2, 4, name, err) && name == "Voyager");
+    CHECK(doc.find("<val e=\"Name 04\" v=\"Voyager\"/>\n\t\t</Cache0>") != std::string::npos);
+    // Back to the default name.
+    CHECK(ws::setChannelName(doc, 1, 70, "", err));
+    CHECK(ws::readChannelName(doc, 1, 70, name, err) && name.empty());
+
+    // Names TotalMix FX would not keep are refused, and the file is left alone.
+    const std::string before = doc;
+    CHECK(!ws::setChannelName(doc, 1, 70, "Twelve chars", err) && err.find("at most 11") != std::string::npos);
+    CHECK(!ws::setChannelName(doc, 1, 70, "A \"quote\"", err));
+    CHECK(!ws::setChannelName(doc, 1, 70, "R&B", err));
+    CHECK(!ws::setChannelName(doc, 1, 70, " Lead", err));
+    CHECK(!ws::setChannelName(doc, 1, 70, "Caf\xc3\xa9", err));
+    CHECK(!ws::setChannelName(doc, 1, 5, "Bass", err));  // no such entry
+    CHECK(doc == before);
+    CHECK(ws::checkName("3rd Wave-1R").empty());
+    CHECK(ws::checkName("").empty());
+
+    // A file that is not a workspace, or one whose section appears twice, is not touched.
+    std::string notWs = "<Preferences/>";
+    CHECK(!ws::setChannelName(notWs, 0, 0, "Bass", err) && err.find("no Inputs section") != std::string::npos);
+    std::string twice = original + "<Inputs>\n<val e=\"Name 04\" v=\"\"/>\n</Inputs>\n";
+    CHECK(!ws::setChannelName(twice, 0, 4, "Bass", err) && err.find("more than one Inputs") != std::string::npos);
+
+    CHECK(ws::quickWorkspaceFile(1) == "preset1.tmws");
+    const auto names = ws::quickWorkspaceNames(
+        "<QuickWorkspace>\n<Presets>\n<val e=\"PresetName1\" v=\"FeelTheNoize\"/>\n<val e=\"PresetName2\" v=\"\"/>\n"
+        "<val e=\"PresetName12\" v=\"Live\"/>\n<val e=\"LastPresetSel\" v=\"0\"/>\n</Presets>\n</QuickWorkspace>\n");
+    CHECK(names.size() == 30);
+    CHECK(names[0] == "FeelTheNoize");
+    CHECK(names[1].empty());
+    CHECK(names[11] == "Live");
+    CHECK(names[29].empty());
+}
+
 int main() {
     testPortCheck();
     testOscRoundTrip();
@@ -865,6 +947,8 @@ int main() {
     testLink();
     testVoiceParse();
     testSequencer();
+    testWorkspace();
+    testRenameLearned();
     testUdpLoopback();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

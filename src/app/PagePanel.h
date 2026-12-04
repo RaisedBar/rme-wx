@@ -22,6 +22,8 @@ public:
     void takeFocus();
     // "AN 1: level left -12.0 dB, right -14.5 dB", or empty if the page has no levels.
     wxString levelSummary() const;
+    // The channel shown on Channel Settings (empty until TotalMix FX has sent its name).
+    wxString channelName() const;
     BusSelector* busSelector() const { return bus_.get(); }
 
 private:

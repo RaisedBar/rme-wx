@@ -36,6 +36,9 @@ public:
     std::vector<wxString> stripNames() const;
     // Level of the strip that contains 'focus' (empty if the focus is not in a strip).
     wxString levelSummary(const wxWindow* focus) const;
+    // The channel name of the strip that contains 'focus'. 'inStrip' is false if the focus is not
+    // in a strip; the name is empty if TotalMix FX sent none for it.
+    wxString stripNameAt(const wxWindow* focus, bool& inStrip) const;
     // The submixes TotalMix FX has: (the /setSubmix value, the name), in TotalMix's order.
     // Until this is called, the Submix list offers bare numbers.
     void setSubmixes(const std::vector<std::pair<int, wxString>>& submixes);

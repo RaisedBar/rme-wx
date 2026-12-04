@@ -74,6 +74,12 @@ void PagePanel::takeFocus() {
         }
 }
 
+wxString PagePanel::channelName() const {
+    for (const auto& c : controls_)
+        if (c->def().name == "trackname") return c->displayText();
+    return {};
+}
+
 wxString PagePanel::levelSummary() const {
     wxString name, left, right;
     for (const auto& c : controls_) {

@@ -148,6 +148,14 @@ void CommandSequencer::learn(Bus bus, int number, const std::string& name) {
     ++namesVersion_;
 }
 
+void CommandSequencer::renameLearned(Bus bus, int number, const std::string& name) {
+    if (name.empty()) {
+        if (learned_.erase({static_cast<int>(bus), number}) > 0) ++namesVersion_;
+        return;
+    }
+    learn(bus, number, name);
+}
+
 std::vector<NamedChannel> CommandSequencer::learnedNames() const {
     std::vector<NamedChannel> out;
     for (const auto& [key, name] : learned_) out.push_back({static_cast<Bus>(key.first), key.second, name});

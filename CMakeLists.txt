@@ -46,6 +46,7 @@ add_library(TotalMixCore STATIC
     src/core/PortCheck.cpp src/core/PortCheck.h
     src/core/VoiceCommand.cpp     src/core/VoiceCommand.h
     src/core/CommandSequencer.cpp src/core/CommandSequencer.h
+    src/core/Workspace.cpp        src/core/Workspace.h
 )
 target_include_directories(TotalMixCore PUBLIC src/core)
 target_compile_options(TotalMixCore PRIVATE ${TM_WARNINGS})
@@ -75,6 +76,7 @@ set(APP_SOURCES
     src/app/ChangeAnnouncer.cpp   src/app/ChangeAnnouncer.h
     src/app/NoiseCheckDialog.cpp src/app/NoiseCheckDialog.h
     src/app/VoiceSettingsDialog.cpp src/app/VoiceSettingsDialog.h
+    src/app/RenameChannelDialog.cpp src/app/RenameChannelDialog.h
     src/app/VoiceInput.h
     src/app/Accessibility.h
 )
