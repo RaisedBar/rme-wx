@@ -3,6 +3,7 @@
 #include <wx/notebook.h>
 #include <wx/splitter.h>
 #include <wx/timer.h>
+#include <wx/weakref.h>
 #include <wx/wx.h>
 
 #include <cstdint>
@@ -47,6 +48,9 @@ private:
     void ensureMixer();
     void speakLevels();
     void loadQuickWorkspace();
+    // Mixer > Rename Channel (F2): the channel of the focused strip, or the one on Channel Settings.
+    void renameChannel();
+    void checkRename(int64_t now);
     void showShortcuts();
     int currentPage() const;
 
@@ -91,4 +95,20 @@ private:
     int64_t quietUntil_ = 0;
     bool sendErrorShown_ = false;
     bool firstRun_ = false;
+
+    // A rename waiting for TotalMix FX to load the Quick Workspace. Loading it moves TotalMix FX
+    // to the Inputs row, so afterwards the row, bank, Channel Settings channel and focus are put
+    // back, and then the new name is checked.
+    struct PendingRename {
+        int64_t at = 0;
+        int step = 0;
+        int page = 1;
+        int row = 0;
+        int bankStart = 0;  // channel number of the bank's first strip
+        int offset = -1;    // Channel Settings: the channel's strip offset in that bank
+        int slot = 0;
+        wxString oldName, newName, backup;
+        wxWeakRef<wxWindow> focus;
+    };
+    std::optional<PendingRename> rename_;
 };

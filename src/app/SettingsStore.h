@@ -34,6 +34,10 @@ struct Settings {
     int noiseThresholdDb = -80;
     int noiseListenSeconds = 2;
 
+    // Mixer > Rename Channel: the TotalMix FX Quick Workspace (1 to 30) the new name is written to
+    // and loaded from.
+    int renameQuickWorkspace = 1;
+
     bool sameConnection(const Settings& o) const {
         return host == o.host && sendPort == o.sendPort && receivePort == o.receivePort;
     }

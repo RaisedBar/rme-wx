@@ -87,6 +87,7 @@
     <ClCompile Include="VoiceInput_msw.cpp" />
     <ClCompile Include="NoiseCheckDialog.cpp" />
     <ClCompile Include="VoiceSettingsDialog.cpp" />
+    <ClCompile Include="RenameChannelDialog.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="App.h" />
@@ -103,6 +104,7 @@
     <ClInclude Include="VoiceInput.h" />
     <ClInclude Include="NoiseCheckDialog.h" />
     <ClInclude Include="VoiceSettingsDialog.h" />
+    <ClInclude Include="RenameChannelDialog.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="TotalMixAccess.rc" />

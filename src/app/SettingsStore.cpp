@@ -18,6 +18,7 @@
 //   <Announcements debounceSeconds="0.05"/>      <!-- 0 to 5 seconds -->
 //   <Voice enabled="0" wakeWord="TotalMix" minConfidence="0.5" device=""/>
 //   <NoiseCheck thresholdDb="-80" listenSeconds="2"/>
+//   <Rename quickWorkspace="1"/>                 <!-- 1 to 30 -->
 // </TotalMixAccess>
 
 namespace {
@@ -112,6 +113,7 @@ bool SettingsStore::load(Settings& out, wxString& error) {
         attrLong(noise, "thresholdDb", -140, 0, s.noiseThresholdDb);
         attrLong(noise, "listenSeconds", 1, 10, s.noiseListenSeconds);
     }
+    if (wxXmlNode* rename = findChild(root, "Rename")) attrLong(rename, "quickWorkspace", 1, 30, s.renameQuickWorkspace);
     out = s;
     return true;
 }
@@ -153,6 +155,8 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     wxXmlNode* noise = addElement(root, "NoiseCheck");
     noise->AddAttribute("thresholdDb", wxString::Format("%d", in.noiseThresholdDb));
     noise->AddAttribute("listenSeconds", wxString::Format("%d", in.noiseListenSeconds));
+    addComment(root, " Mixer > Rename Channel: the TotalMix FX Quick Workspace (1 to 30) that holds the current mix. ");
+    addElement(root, "Rename")->AddAttribute("quickWorkspace", wxString::Format("%d", in.renameQuickWorkspace));
 
     // Write to a temporary file and rename, so an interrupted save cannot corrupt the file.
     wxLogNull quiet;
