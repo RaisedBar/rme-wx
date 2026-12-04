@@ -1,6 +1,7 @@
 #include "OscSettingsDialog.h"
 
 #include "Accessibility.h"
+#include "Params.h"
 
 OscSettingsDialog::OscSettingsDialog(wxWindow* parent, const Settings& s)
     : wxDialog(parent, wxID_ANY, "OSC Settings"), base_(s) {
@@ -20,8 +21,8 @@ OscSettingsDialog::OscSettingsDialog(wxWindow* parent, const Settings& s)
     add("&Send to port:", sendPort_, "TotalMix FX 'Port incoming', normally 7001");
     receivePort_ = new wxSpinCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 65535, s.receivePort);
     add("&Receive on port:", receivePort_, "TotalMix FX 'Port outgoing', normally 9001");
-    bankSize_ = new wxSpinCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 24, s.bankSize);
-    add("&Faders per bank:", bankSize_, "Must match 'Number of faders per bank' in TotalMix FX");
+    bankSize_ = new wxSpinCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, rme::kMaxBankSize, s.bankSize);
+    add("&Faders per bank:", bankSize_, "1 to 8. Must match 'Number of faders per bank' in TotalMix FX");
 
     logIncoming_ = new wxCheckBox(this, wxID_ANY, "&Log messages from TotalMix FX");
     logIncoming_->SetValue(s.logIncoming);

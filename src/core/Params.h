@@ -81,7 +81,7 @@ struct StripParamDef {
     std::string help;
 };
 
-constexpr int kMaxBankSize = 24;
+constexpr int kMaxBankSize = 8;
 
 // In the order they appear in a strip, top to bottom.
 const std::vector<StripParamDef>& stripParams();

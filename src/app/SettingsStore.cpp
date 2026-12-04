@@ -8,12 +8,14 @@
 
 #include <algorithm>
 
+#include "Params.h"
+
 // File format (version 1):
 //
 // <?xml version="1.0" encoding="UTF-8"?>
 // <TotalMixAccess version="1">
 //   <Osc host="127.0.0.1" sendPort="7001" receivePort="9001"/>
-//   <Mixer bankSize="8"/>                         <!-- 1 to 24 -->
+//   <Mixer bankSize="8"/>                         <!-- 1 to 8 -->
 //   <Log incoming="1" levels="0"/>
 //   <Announcements debounceSeconds="0.05"/>      <!-- 0 to 5 seconds -->
 //   <Voice enabled="0" wakeWord="TotalMix" minConfidence="0.5" device=""/>
@@ -91,7 +93,7 @@ bool SettingsStore::load(Settings& out, wxString& error) {
         attrLong(osc, "sendPort", 1, 65535, s.sendPort);
         attrLong(osc, "receivePort", 1, 65535, s.receivePort);
     }
-    attrLong(findChild(root, "Mixer"), "bankSize", 1, 24, s.bankSize);
+    attrLong(findChild(root, "Mixer"), "bankSize", 1, rme::kMaxBankSize, s.bankSize);
     if (wxXmlNode* log = findChild(root, "Log")) {
         attrBool(log, "incoming", s.logIncoming);
         attrBool(log, "levels", s.logLevels);
