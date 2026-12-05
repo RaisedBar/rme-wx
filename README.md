@@ -116,10 +116,10 @@ once Voice > Learn Channel Names has run.
   the context, and names are just the parameter ("Band 1 gain").
 - A slider's accessible value is text, not a position: "-5.5 dB", "L20", "Bell", "1.25 kHz".
   - **JAWS needs a settings file to read this text.** JAWS reads Windows sliders itself and speaks
-    their position as a percentage, ignoring the text the app gives. `jaws\TotalMixAccess.jcf` (in the
-    Windows zip, next to the program) tells JAWS to use the app's text for sliders in TotalMix Access
-    only. Copy it to your JAWS user settings folder, for example
-    `%APPDATA%\Freedom Scientific\JAWS7\Settings\enu`, using your JAWS version and language. If
+    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (next to the
+    program in the Windows zip, and in the `jaws` folder of the source) tells JAWS to use the app's
+    text for sliders in TotalMix Access only. Copy it to your JAWS user settings folder, for example
+    `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, using your JAWS version and language. If
     a `TotalMixAccess.jcf` is already there, add its two lines to that file instead. Then switch away
     from TotalMix Access and back. Tested with JAWS 2027 on Windows 11.
   - Faders move in 0.5 dB steps with Up / Down and 3 dB with Page Up / Page Down. Up is louder.
