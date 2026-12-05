@@ -31,6 +31,7 @@ public:
     explicit NamedAccessible(wxWindow* w) : wxAccessible(w) {}
 
     wxString name, description, value;
+    std::function<wxString()> valueSource;
     bool graphic = false;
 
     wxAccStatus GetName(int childId, wxString* out) override {
@@ -50,7 +51,15 @@ public:
         return wxACC_OK;
     }
     wxAccStatus GetValue(int childId, wxString* out) override {
-        if (childId != wxACC_SELF || value.empty()) return wxACC_NOT_IMPLEMENTED;
+        if (childId != wxACC_SELF) return wxACC_NOT_IMPLEMENTED;
+        if (valueSource) {
+            const wxString live = valueSource();
+            if (!live.empty()) {
+                *out = live;
+                return wxACC_OK;
+            }
+        }
+        if (value.empty()) return wxACC_NOT_IMPLEMENTED;
         *out = value;
         return wxACC_OK;
     }
@@ -143,6 +152,11 @@ void setValue(wxWindow* w, const wxString& value) {
     if (!w) return;
     accessibleFor(w)->value = value;
     annotate(w, PROPID_ACC_VALUE, value);
+}
+
+void setValueSource(wxWindow* w, std::function<wxString()> source) {
+    if (!w) return;
+    accessibleFor(w)->valueSource = std::move(source);
 }
 
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {

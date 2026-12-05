@@ -43,6 +43,9 @@ void setValue(wxWindow* w, const wxString& value) {
     apply(w, [&](NSView* v) { [v setAccessibilityValueDescription:toNS(value)]; });
 }
 
+// VoiceOver reads the value description, which setValue keeps up to date.
+void setValueSource(wxWindow*, std::function<wxString()>) {}
+
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
     apply(w, [&](NSView* v) {
         [v setAccessibilityElement:YES];

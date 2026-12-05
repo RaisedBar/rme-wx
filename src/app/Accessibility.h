@@ -5,6 +5,8 @@
 
 #include <wx/window.h>
 
+#include <functional>
+
 namespace a11y {
 
 // Accessible name, e.g. "Oscillator 2, Frequency". Use for every control without its own text.
@@ -13,6 +15,10 @@ void setName(wxWindow* w, const wxString& name);
 void setDescription(wxWindow* w, const wxString& description);
 // Text reported as the control's value (e.g. "+12" for a bipolar slider at 139).
 void setValue(wxWindow* w, const wxString& value);
+// Windows: work the value out each time a screen reader asks, instead of using the last setValue.
+// A trackbar tells screen readers its value changed before it tells the program it moved, so a
+// stored value would still be the old one when JAWS reads it. Elsewhere setValue is used.
+void setValueSource(wxWindow* w, std::function<wxString()> source);
 // Mark a custom-drawn window as a graphic with a name and a textual value.
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value);
 

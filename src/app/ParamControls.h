@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "AppContext.h"
@@ -93,6 +94,10 @@ private:
     bool haveValue_ = false;
     wxString valText_;        // TotalMix display string
     bool valFresh_ = false;   // valText_ belongs to the current value
+    int valPos_ = -1;         // slider position when valText_ arrived
+    // Lets the slider's accessible value callback tell whether this object still exists: the
+    // slider window can outlive it.
+    std::shared_ptr<int> alive_ = std::make_shared<int>(0);
     bool remoteAnnounced_ = false;  // a remote change was announced; its Val should replace it
     int64_t localMs_ = -100000;
     int64_t readoutMs_ = 0;

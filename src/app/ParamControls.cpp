@@ -83,6 +83,9 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             if (def_.readout == Readout::Pan) slider_->SetValue(steps / 2);
             if (def_.kind == Kind::Fader) slider_->SetValue(positionFromValue(static_cast<float>(rme::scale::dbToFader(0.0))));
             slider_->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) { onLocalSlider(); });
+            a11y::setValueSource(slider_, [this, alive = std::weak_ptr<int>(alive_)]() {
+                return alive.expired() ? wxString() : displayText();
+            });
             ctrl_ = slider_;
             valueText(vertical ? 70 : 90);
             break;
@@ -239,7 +242,11 @@ wxString ParamControl::displayText() const {
     if (text_) return text_->GetValue();
     if (def_.kind == Kind::Level) return valText_.empty() ? wxString("no data") : valDisplay();
     if (slider_ || spin_) {
-        if (valFresh_ && !valText_.empty() && def_.readout != Readout::None) return valDisplay();
+        // When a key moves the slider, a screen reader asks for the value before wxEVT_SLIDER
+        // arrives, so TotalMix's text can belong to the old position. Where the local scale is
+        // exact, use it until TotalMix's text for the new position comes.
+        const bool moved = slider_ && slider_->GetValue() != valPos_ && localScaleExact();
+        if (valFresh_ && !valText_.empty() && def_.readout != Readout::None && !moved) return valDisplay();
         return localText();
     }
     return {};
@@ -354,9 +361,10 @@ void ParamControl::onText(const std::string& t) {
         }
         return;
     }
-    if (s == valText_ && valFresh_) return;
+    if (s == valText_ && valFresh_ && (!slider_ || slider_->GetValue() == valPos_)) return;
     valText_ = s;
     valFresh_ = true;
+    if (slider_) valPos_ = slider_->GetValue();
     updateReadout();
     if (s.empty()) return;
     if (echoing()) {

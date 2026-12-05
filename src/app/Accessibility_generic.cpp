@@ -15,6 +15,8 @@ void setDescription(wxWindow*, const wxString&) {}
 
 void setValue(wxWindow*, const wxString&) {}
 
+void setValueSource(wxWindow*, std::function<wxString()>) {}
+
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
     if (w) w->SetToolTip(name + ": " + value);
 }
