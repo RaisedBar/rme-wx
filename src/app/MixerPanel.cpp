@@ -122,6 +122,10 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
         global->Add(fixed_.back()->control(), 0, wxALL, FromDIP(2));
     }
     right->Add(global, 0, wxEXPAND | wxALL, pad);
+    // In the tab order they come before the strips, so the last strip's last control is the page's
+    // last stop and Tab goes from there back to the first (MainFrame keeps Tab within the page).
+    cr->GetStaticBox()->MoveBeforeInTabOrder(stripsWin_);
+    global->GetStaticBox()->MoveBeforeInTabOrder(stripsWin_);
 
     auto* middle = new wxBoxSizer(wxHORIZONTAL);
     middle->Add(stripsWin_, 1, wxEXPAND | wxALL, pad);
