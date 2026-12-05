@@ -43,6 +43,9 @@ enum {
     ID_LearnSubmixes,
     ID_CheckNoise,
     ID_RenameChannel,
+    ID_GoSubmix,
+    ID_Strip1,
+    ID_Strip8 = ID_Strip1 + 7,
     ID_Page1,
     ID_Page4 = ID_Page1 + 3,
     ID_ShowLog,
@@ -196,6 +199,12 @@ void MainFrame::buildMenu() {
     mix->Append(ID_TrackPrev, "Previous &Channel\tAlt+Shift+Left");
     mix->Append(ID_TrackNext, "Next C&hannel\tAlt+Shift+Right");
     mix->AppendSeparator();
+    mix->Append(ID_GoSubmix, "Go to S&ubmix List\tCtrl+Shift+S");
+    auto* strips = new wxMenu;
+    for (int n = 1; n <= rme::kMaxBankSize; ++n)
+        strips->Append(ID_Strip1 + n - 1, wxString::Format("Strip &%d\tCtrl+%d", n, n));
+    mix->AppendSubMenu(strips, "&Go to Strip");
+    mix->AppendSeparator();
     mix->Append(ID_SpeakLevels, "Speak &Levels\tCtrl+Shift+L");
     mix->Append(ID_LearnSubmixes, "Learn &Submix Names");
     mix->Append(ID_CheckNoise, "Check for Nois&e...");
@@ -209,7 +218,7 @@ void MainFrame::buildMenu() {
 
     auto* view = new wxMenu;
     for (int p = 1; p <= 4; ++p)
-        view->Append(ID_Page1 + p - 1, wxString::Format("&%d %s\tCtrl+%d", p, kPageNames[p - 1], p));
+        view->Append(ID_Page1 + p - 1, wxString::Format("&%d %s\tAlt+%d", p, kPageNames[p - 1], p));
     view->AppendSeparator();
     view->AppendCheckItem(ID_ShowLog, "OSC &Log")->Check(true);
     view->Append(ID_ClearLog, "&Clear Log");
@@ -267,6 +276,17 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnSubmixNames(); }, ID_LearnSubmixes);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkNoise(); }, ID_CheckNoise);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { renameChannel(); }, ID_RenameChannel);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        ensureMixer();
+        mixer_->focusSubmix();
+    }, ID_GoSubmix);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
+        ensureMixer();
+        const int n = e.GetId() - ID_Strip1 + 1;
+        if (!mixer_->focusStrip(n))
+            announceStatus(wxString::Format("There is no strip %d: the bank has %d. TotalMix > OSC Settings (Ctrl+M) "
+                                            "sets the faders per bank.", n, mixer_->bankSize()), false);
+    }, ID_Strip1, ID_Strip8);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) { showPage(e.GetId() - ID_Page1 + 1); }, ID_Page1, ID_Page4);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (e.IsChecked() && !splitter_->IsSplit())
@@ -294,11 +314,15 @@ void MainFrame::buildMenu() {
 void MainFrame::showShortcuts() {
     wxMessageBox(
         "Pages:\n"
-        "  Ctrl+1  Mixer       Ctrl+2  Channel Settings\n"
-        "  Ctrl+3  FX and Snapshots       Ctrl+4  Room EQ\n"
+        "  Alt+1  Mixer\n"
+        "  Alt+2  Channel Settings\n"
+        "  Alt+3  FX and Snapshots\n"
+        "  Alt+4  Room EQ\n"
         "  Ctrl+Tab / Ctrl+Shift+Tab  next / previous page\n"
         "\n"
         "Mixer:\n"
+        "  Ctrl+1 to Ctrl+8  go to the first control of strip 1 to 8 in the bank\n"
+        "  Ctrl+Shift+S  go to the Submix list\n"
         "  Ctrl+Shift+I / P / O  Inputs / Playbacks / Outputs row\n"
         "  Alt+Up / Alt+Down  previous / next row\n"
         "  Ctrl+Shift+Left / Right  previous / next bank\n"

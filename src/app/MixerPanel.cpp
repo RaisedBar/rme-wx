@@ -340,6 +340,21 @@ void MixerPanel::takeFocus() {
             }
 }
 
+void MixerPanel::focusSubmix() { submix_->SetFocus(); }
+
+bool MixerPanel::focusStrip(int n) {
+    if (n < 1 || n > static_cast<int>(strips_.size())) return false;
+    const Strip& s = *strips_[n - 1];
+    // The first control in tab order that the current row shows (normally Volume).
+    for (wxWindow* w : s.box->GetStaticBox()->GetChildren()) {
+        if (w->IsShown() && w->IsEnabled() && w->CanAcceptFocus()) {
+            w->SetFocus();  // the scrolled window brings the strip into view
+            return true;
+        }
+    }
+    return false;
+}
+
 wxString MixerPanel::stripNameAt(const wxWindow* focus, bool& inStrip) const {
     inStrip = false;
     for (const auto& s : strips_) {
