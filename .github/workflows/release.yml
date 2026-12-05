@@ -62,7 +62,7 @@ jobs:
           version=$(sed -nE 's/^project\(TotalMixAccess VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
           dir="TotalMixAccess-$version-windows-x64"
           mkdir "$dir"
-          cp build/win/Release/TotalMixAccess.exe README.md LICENSE "$dir/"
+          cp build/win/Release/TotalMixAccess.exe README.md LICENSE jaws/TotalMixAccess.jcf "$dir/"
           7z a "$dir.zip" "$dir"
 
       - uses: actions/upload-artifact@v4
@@ -146,6 +146,8 @@ jobs:
           Portable builds of TotalMix Access, an accessible OSC remote for RME TotalMix FX. No installer: unzip and run.
 
           **Windows (x64):** unzip and run `TotalMixAccess.exe`. Settings are saved in `%APPDATA%\TotalMixAccess\settings.xml`.
+
+          **JAWS users:** copy `TotalMixAccess.jcf` into your JAWS settings folder (see the README), or JAWS reads the faders as percentages instead of dB.
 
           **macOS 11 or later (Apple silicon and Intel):** unzip and move `TotalMix Access.app` wherever you like. The app is not notarized, so the first time, Control-click it and choose Open, or run `xattr -dr com.apple.quarantine "TotalMix Access.app"`.
 
