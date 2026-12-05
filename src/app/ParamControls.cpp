@@ -6,6 +6,11 @@
 #include "Accessibility.h"
 #include "Scale.h"
 
+#ifdef __WXMSW__
+#include <windows.h>
+#include <commctrl.h>
+#endif
+
 using rme::Kind;
 using rme::Readout;
 
@@ -290,6 +295,20 @@ void ParamControl::onLocalSlider() {
     updateReadout();
 }
 
+void ParamControl::setSliderQuietly(int pos) {
+#ifdef __WXMSW__
+    // wxSlider::SetValue sends TBM_SETPOS with redraw, and the trackbar then tells screen readers
+    // its value changed, so JAWS spoke a bare value ("-6.0 dB") whenever TotalMix FX moved a
+    // focused fader, e.g. on a bank change. Without redraw it says nothing (checked with a
+    // WinEvent hook); this app announces changes from TotalMix FX itself, with the name.
+    const int native = slider_->HasFlag(wxSL_INVERSE) ? slider_->GetMax() + slider_->GetMin() - pos : pos;
+    ::SendMessageW(static_cast<HWND>(slider_->GetHWND()), TBM_SETPOS, FALSE, native);
+    slider_->Refresh();
+#else
+    slider_->SetValue(pos);
+#endif
+}
+
 void ParamControl::onValue(float v) {
     if (def_.kind == Kind::Level) {
         value_ = v;
@@ -314,7 +333,7 @@ void ParamControl::onValue(float v) {
         if (!echo) {
             const int p = positionFromValue(v);
             changed = p != slider_->GetValue();
-            slider_->SetValue(p);
+            if (changed) setSliderQuietly(p);
         }
     } else if (spin_) {
         if (!echo) {

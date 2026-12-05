@@ -282,7 +282,19 @@ void MixerPanel::announceBank() {
         last = s->name;
     }
     if (first.empty() || !ctx_.announceChange) return;
-    ctx_.announceChange("bank", first == last ? "Channel " + first : "Channels " + first + " to " + last);
+    const wxString range = first == last ? "Channel " + first : "Channels " + first + " to " + last;
+    // Then the control with the focus, which now belongs to another channel: its strip, name and
+    // value ("Channels AN 1 to AN 8, AN 3, Volume slider -6.0 dB"). The faders move without telling
+    // the screen reader (ParamControl::setSliderQuietly), so this is the only place it is said.
+    // CallAfter: the rest of the bank's values arrive in the same batch as the names.
+    CallAfter([this, range]() {
+        wxString text = range;
+        wxWindow* focus = wxWindow::FindFocus();
+        bool inStrip = false;
+        const wxString strip = stripNameAt(focus, inStrip);
+        if (inStrip) text += ", " + (strip.empty() ? wxString() : strip + ", ") + a11y::spokenText(focus);
+        ctx_.announceChange("bank", text);
+    });
 }
 
 void MixerPanel::applyRow() {

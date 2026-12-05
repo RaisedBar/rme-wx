@@ -64,6 +64,7 @@ private:
     void onLocalSlider();
     void send(float v);
     int positionFromValue(float v) const;
+    void setSliderQuietly(int pos);  // a move from TotalMix FX: no value change event
     float valueFromPosition(int pos) const;
     wxString localText() const;
     wxString valDisplay() const;
