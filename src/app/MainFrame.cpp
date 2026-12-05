@@ -336,7 +336,12 @@ void MainFrame::buildMenu() {
             announceStatus(wxString::Format("There is no strip %d: the bank has %d. TotalMix > OSC Settings (Ctrl+M) "
                                             "sets the faders per bank.", n, mixer_->bankSize()), false);
     }, ID_Strip1, ID_Strip8);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& e) { showPage(e.GetId() - ID_Page1 + 1); }, ID_Page1, ID_Page6);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
+        const int t = e.GetId() - ID_Page1 + 1;
+        showPage(t);
+        // The screen reader says only the control the focus moved to; say the tab's name first.
+        announcer_.post("page", wxString(kTabNames[t - 1]) + ", " + a11y::spokenText(wxWindow::FindFocus()));
+    }, ID_Page1, ID_Page6);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (e.IsChecked() && !splitter_->IsSplit())
             splitter_->SplitHorizontally(book_, log_, -FromDIP(130));

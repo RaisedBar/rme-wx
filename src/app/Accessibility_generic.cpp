@@ -17,6 +17,8 @@ void setValue(wxWindow*, const wxString&) {}
 
 void setValueSource(wxWindow*, std::function<wxString()>) {}
 
+wxString spokenText(wxWindow* w) { return w ? wxControl::RemoveMnemonics(w->GetLabel()) : wxString(); }
+
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
     if (w) w->SetToolTip(name + ": " + value);
 }

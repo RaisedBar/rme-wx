@@ -1,7 +1,13 @@
 #include "Accessibility.h"
 
 #include <wx/access.h>
+#include <wx/button.h>
+#include <wx/checkbox.h>
+#include <wx/choice.h>
+#include <wx/radiobut.h>
+#include <wx/slider.h>
 #include <wx/spinctrl.h>
+#include <wx/tglbtn.h>
 
 #include <windows.h>
 #include <initguid.h>  // define the PROPID_ACC_* GUIDs in this translation unit
@@ -152,6 +158,26 @@ void setValue(wxWindow* w, const wxString& value) {
     if (!w) return;
     accessibleFor(w)->value = value;
     annotate(w, PROPID_ACC_VALUE, value);
+}
+
+wxString spokenText(wxWindow* w) {
+    if (!w) return {};
+    auto* acc = dynamic_cast<NamedAccessible*>(w->GetAccessible());
+    const wxString name = acc && !acc->name.empty() ? acc->name : wxControl::RemoveMnemonics(w->GetLabel());
+    wxString value;
+    if (acc) {
+        if (acc->valueSource) value = acc->valueSource();
+        if (value.empty()) value = acc->value;
+    }
+    auto state = [](bool on, const char* yes, const char* no) { return wxString(on ? yes : no); };
+    if (auto* c = dynamic_cast<wxCheckBox*>(w)) return name + " check box " + state(c->GetValue(), "checked", "not checked");
+    if (auto* r = dynamic_cast<wxRadioButton*>(w)) return name + " radio button " + state(r->GetValue(), "checked", "not checked");
+    if (auto* t = dynamic_cast<wxToggleButton*>(w)) return name + " toggle button " + state(t->GetValue(), "pressed", "not pressed");
+    if (dynamic_cast<wxSlider*>(w)) return name + " slider " + value;
+    if (dynamic_cast<wxSpinCtrl*>(w)) return name + " spin box " + value;
+    if (auto* ch = dynamic_cast<wxChoice*>(w)) return name + " combo box " + ch->GetStringSelection();
+    if (dynamic_cast<wxButton*>(w)) return name + " button";
+    return value.empty() ? name : name + " " + value;
 }
 
 void setValueSource(wxWindow* w, std::function<wxString()> source) {

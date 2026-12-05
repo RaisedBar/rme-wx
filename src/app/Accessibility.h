@@ -19,6 +19,10 @@ void setValue(wxWindow* w, const wxString& value);
 // A trackbar tells screen readers its value changed before it tells the program it moved, so a
 // stored value would still be the old one when JAWS reads it. Elsewhere setValue is used.
 void setValueSource(wxWindow* w, std::function<wxString()> source);
+// What a screen reader would say for a control on focus: its name, type and value or state,
+// e.g. "Volume slider -6.0 dB", "Mono check box not checked". Used to announce a control together
+// with something the screen reader does not say itself, such as the tab it is on.
+wxString spokenText(wxWindow* w);
 // Mark a custom-drawn window as a graphic with a name and a textual value.
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value);
 
