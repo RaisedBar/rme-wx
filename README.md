@@ -14,14 +14,19 @@ same audit script.
 
 ## Building (Windows, Visual Studio 2022)
 
-wxWidgets comes from **this computer's vcpkg installation in classic mode**. The build uses
-`C:\Users\tim\vcpkg\installed\x64-windows`, which holds wxWidgets 3.3.3. It needs the MSBuild integration
-(`vcpkg integrate install`, already done on this machine). On another computer, run:
+wxWidgets comes from vcpkg in classic mode, installed into this project's own folder,
+`vcpkg_installed\` (not committed; `Directory.Build.props` points the build there). It needs the
+MSBuild integration (`vcpkg integrate install`, already done on this machine). From the project
+folder, in a Command Prompt, run:
 
 ```
-vcpkg install wxwidgets:x64-windows
+vcpkg install wxwidgets:x64-windows --x-install-root=%CD%\vcpkg_installed
 vcpkg integrate install
 ```
+
+Don't install wxWidgets into vcpkg's shared `installed\` folder. The MSBuild integration applies to
+every project on the computer and links all of the libraries there, so projects that build their own
+wxWidgets would get vcpkg's copy as well.
 
 Then open `TotalMixAccess.sln`, pick `Debug|x64` or `Release|x64` and build. From the command line:
 
@@ -50,7 +55,7 @@ presets turn vcpkg manifest mode off.
      (`127.0.0.1` on the same computer).
    - **Port incoming**: 7001. TotalMix Access sends to this port.
    - **Port outgoing**: 9001. TotalMix Access listens on this port.
-   - **Number of faders per bank**: 8, or match it in TotalMix Access.
+   - **Number of faders per bank**: 8, or match it in TotalMix Access. TotalMix Access shows at most 8.
 3. In TotalMix Access, open **TotalMix > OSC Settings** (Ctrl+M) if anything differs. The dialog opens
    by itself the first time.
 
@@ -62,7 +67,7 @@ delay (`debounceSeconds`).
 TotalMix FX's OSC is page based, in the style of a Mackie controller. TotalMix sends data for only
 one page at a time, so each page is a tab here:
 
-| Tab (Ctrl+1 to 4) | OSC page | Contents |
+| Tab (Alt+1 to 4) | OSC page | Contents |
 |---|---|---|
 | TotalMix | `/1/` | Row (Inputs / Playbacks / Outputs), navigation, a bank of channel strips, Control Room, Global |
 | Channel Settings | `/2/` | One channel: fader, settings (gain, 48V, phase, width, FX send, ...), low cut, EQ, dynamics, auto level |
@@ -137,6 +142,8 @@ once Voice > Learn Channel Names has run.
     spoken.
 - On the Mixer tab, Alt+Up / Alt+Down move to the previous / next row (Inputs, Playbacks, Outputs),
   and the new row is spoken. Ctrl+Shift+I / P / O jump to a row directly.
+- Ctrl+1 to Ctrl+8 move to the first control (normally the fader) of strip 1 to 8 in the bank shown,
+  from any tab. Ctrl+Shift+S moves to the Submix list.
 - Ctrl+Shift+L speaks the level of the strip with the focus, or of the channel on Channel Settings.
   Levels are never announced on their own.
 - Mixer > Check for Noise finds channels that make noise (hum, hiss, buzz) while nothing is playing.
@@ -273,7 +280,8 @@ Help > Voice Commands lists the commands.
     value itself.
   - "TotalMix FX stopped sending" is only detected while level meter data was arriving. Without it,
     TotalMix only sends changes.
-- Page 1 strips 9 to 24 need TotalMix's "Number of faders per bank" option and the same setting here.
+- A bank has at most 8 strips. Set TotalMix's "Number of faders per bank" to 8 or fewer, and the same
+  number here.
 - Snapshot names and channel counts are not available through OSC.
 
 ## Licence

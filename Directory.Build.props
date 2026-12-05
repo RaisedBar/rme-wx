@@ -6,10 +6,15 @@
     <TmRepoProject>true</TmRepoProject>
   </PropertyGroup>
   <PropertyGroup Condition="'$(TmRepoProject)'=='true'">
-    <!-- Classic mode: wxWidgets comes from this computer's vcpkg installation
-         (vcpkg install wxwidgets:x64-windows; vcpkg integrate install). -->
+    <!-- Classic mode, but with this project's own install folder, vcpkg_installed\ (not committed).
+         The README gives the command that installs wxWidgets there.
+         Don't install wxWidgets into vcpkg's shared installed\ folder: vcpkg integrate install
+         applies to every MSBuild project on this computer and links all of its libraries, so other
+         projects that build their own wxWidgets (such as ..\dbt with ..\wxWidgets) would get
+         vcpkg's copy too. -->
     <VcpkgEnableManifest>false</VcpkgEnableManifest>
     <VcpkgTriplet>x64-windows</VcpkgTriplet>
+    <VcpkgInstalledDir>$(MSBuildThisFileDirectory)vcpkg_installed\</VcpkgInstalledDir>
     <OutDir>$(MSBuildThisFileDirectory)bin\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(MSBuildThisFileDirectory)obj\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
