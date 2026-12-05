@@ -7,6 +7,7 @@
 #include <wx/filename.h>
 #include <wx/msgdlg.h>
 #include <wx/numdlg.h>
+#include <wx/radiobut.h>
 #include <wx/utils.h>
 
 #include <fstream>
@@ -25,6 +26,44 @@
 #include "Workspace.h"
 
 namespace {
+
+// The controls Tab stops at inside `w`, in tab order. A radio button group is one stop: the
+// selected button.
+void collectTabStops(wxWindow* w, std::vector<wxWindow*>& out) {
+    for (wxWindow* c : w->GetChildren()) {
+        if (!c->IsShown() || !c->IsEnabled() || c->IsTopLevel()) continue;
+        if (!c->GetChildren().empty()) {
+            collectTabStops(c, out);
+            continue;
+        }
+        if (!c->CanAcceptFocusFromKeyboard()) continue;
+        if (auto* radio = dynamic_cast<wxRadioButton*>(c); radio && !radio->GetValue()) continue;
+        out.push_back(c);
+    }
+}
+
+// Tab from a page's last control goes to its first, and Shift+Tab from its first to its last,
+// instead of leaving the page. Ctrl+Tab still changes the page.
+void keepTabInPage(wxWindow* page) {
+    page->Bind(wxEVT_CHAR_HOOK, [page](wxKeyEvent& e) {
+        e.Skip();
+        if (e.GetKeyCode() != WXK_TAB || e.ControlDown() || e.AltDown() || e.MetaDown()) return;
+        std::vector<wxWindow*> stops;
+        collectTabStops(page, stops);
+        if (stops.size() < 2) return;
+        wxWindow* focus = wxWindow::FindFocus();
+        const bool back = e.ShiftDown();
+        wxWindow* edge = back ? stops.front() : stops.back();
+        for (wxWindow* w = focus; w && w != page; w = w->GetParent()) {
+            if (w != edge) continue;
+            wxWindow* target = back ? stops.back() : stops.front();
+            target->SetFocus();
+            e.Skip(false);
+            return;
+        }
+    });
+}
+
 enum {
     ID_Settings = wxID_HIGHEST + 1,
     ID_Check,
@@ -134,6 +173,7 @@ MainFrame::MainFrame()
         pages_[p - 2] = new PagePanel(book_, ctx_, p);
         book_->AddPage(pages_[p - 2], kPageNames[p - 1]);
     }
+    for (size_t i = 0; i < book_->GetPageCount(); ++i) keepTabInPage(book_->GetPage(i));
     mixer_->onOpenSettings = [this](int strip, const wxString& name) {
         // setOffsetInBank selects the page 2 channel relative to the page 1 bank start.
         ctx_.sendFloat(rme::kSetOffsetInBank, static_cast<float>(strip));
