@@ -7,6 +7,12 @@ namespace rme::scale {
 
 constexpr double kFaderMinDb = -65.0;  // fader position 0 (shown as -infinity)
 constexpr double kFaderMaxDb = 6.0;    // fader position 1
+// Fader sliders have a position every 0.1 dB, so a value TotalMix FX set between the 0.5 dB key
+// steps (e.g. -0.6 dB) keeps its place: Up then Down comes back to it instead of to -0.5 dB.
+constexpr double kFaderStepDb = 0.1;
+constexpr int kFaderSteps = 710;          // (kFaderMaxDb - kFaderMinDb) / kFaderStepDb
+constexpr int kFaderLineSteps = 5;        // Up / Down: 0.5 dB
+constexpr int kFaderPageSteps = 30;       // Page Up / Page Down: 3 dB
 
 // kOSCScaleFader: OSC value 0..1 <-> dB.
 double faderToDb(double value);

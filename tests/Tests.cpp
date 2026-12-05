@@ -122,6 +122,9 @@ static void testScale() {
     CHECK(near(dbToFader(0.0) * 1023.0, 836.0, 0.5));
     for (double db = -65.0; db <= 6.0; db += 0.5) CHECK(near(faderToDb(dbToFader(db)), db, 0.01));
     CHECK(dbToFader(-100.0) == 0.0 && dbToFader(100.0) == 1.0);
+    // Fader slider positions cover the range in kFaderStepDb, and keys move whole 0.5 / 3 dB.
+    CHECK(near(kFaderMinDb + kFaderSteps * kFaderStepDb, kFaderMaxDb, 1e-9));
+    CHECK(near(kFaderLineSteps * kFaderStepDb, 0.5, 1e-9) && near(kFaderPageSteps * kFaderStepDb, 3.0, 1e-9));
     CHECK(near(normToFreq(0.0), 20.0) && near(normToFreq(1.0), 20000.0, 0.01));
     CHECK(near(normToFreq(freqToNorm(1000.0)), 1000.0, 0.01));
     CHECK(formatDb(-65.0) == "-\xE2\x88\x9E dB");

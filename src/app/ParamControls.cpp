@@ -74,9 +74,9 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             long style = vertical ? (wxSL_VERTICAL | wxSL_INVERSE) : wxSL_HORIZONTAL;
             wxSize size = vertical ? parent->FromDIP(wxSize(-1, 160)) : parent->FromDIP(wxSize(160, -1));
             slider_ = new wxSlider(parent, wxID_ANY, 0, 0, steps, wxDefaultPosition, size, style);
-            slider_->SetLineSize(1);
+            slider_->SetLineSize(def_.kind == Kind::Fader ? rme::scale::kFaderLineSteps : 1);
             if (def_.kind == Kind::Fader)
-                slider_->SetPageSize(6);  // 3 dB
+                slider_->SetPageSize(rme::scale::kFaderPageSteps);
             else
                 slider_->SetPageSize(std::max(1, steps / 10));
             // Start at a neutral position until TotalMix FX reports the value.
@@ -195,13 +195,13 @@ int ParamControl::positionFromValue(float v) const {
     const int steps = def_.sliderSteps();
     if (def_.kind == Kind::Fader) {
         const double db = rme::scale::faderToDb(v);
-        return std::clamp(static_cast<int>(std::lround((db - rme::scale::kFaderMinDb) * 2.0)), 0, steps);
+        return std::clamp(static_cast<int>(std::lround((db - rme::scale::kFaderMinDb) / rme::scale::kFaderStepDb)), 0, steps);
     }
     return std::clamp(static_cast<int>(std::lround(std::clamp(v, 0.0f, 1.0f) * steps)), 0, steps);
 }
 
 float ParamControl::valueFromPosition(int pos) const {
-    if (def_.kind == Kind::Fader) return static_cast<float>(rme::scale::dbToFader(rme::scale::kFaderMinDb + pos * 0.5));
+    if (def_.kind == Kind::Fader) return static_cast<float>(rme::scale::dbToFader(rme::scale::kFaderMinDb + pos * rme::scale::kFaderStepDb));
     return static_cast<float>(pos) / static_cast<float>(def_.sliderSteps());
 }
 
@@ -211,7 +211,7 @@ wxString ParamControl::localText() const {
         const double norm = static_cast<double>(pos) / def_.sliderSteps();
         std::string s;
         if (def_.kind == Kind::Fader)
-            s = rme::scale::formatDb(rme::scale::kFaderMinDb + pos * 0.5);
+            s = rme::scale::formatDb(rme::scale::kFaderMinDb + pos * rme::scale::kFaderStepDb);
         else if (def_.kind == Kind::Freq)
             s = rme::scale::formatFreq(rme::scale::normToFreq(norm));
         else if (def_.readout == Readout::Pan)
