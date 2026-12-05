@@ -17,6 +17,8 @@ void setValue(wxWindow*, const wxString&) {}
 
 void setValueSource(wxWindow*, std::function<wxString()>) {}
 
+bool prefixNextFocus(const wxString&, int) { return false; }
+
 wxString spokenText(wxWindow* w) { return w ? wxControl::RemoveMnemonics(w->GetLabel()) : wxString(); }
 
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {

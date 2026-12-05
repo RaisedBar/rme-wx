@@ -46,6 +46,8 @@ void setValue(wxWindow* w, const wxString& value) {
 // VoiceOver reads the value description, which setValue keeps up to date.
 void setValueSource(wxWindow*, std::function<wxString()>) {}
 
+bool prefixNextFocus(const wxString&, int) { return false; }
+
 wxString spokenText(wxWindow* w) { return w ? wxControl::RemoveMnemonics(w->GetLabel()) : wxString(); }
 
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {

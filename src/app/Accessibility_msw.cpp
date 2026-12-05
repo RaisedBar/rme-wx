@@ -8,6 +8,7 @@
 #include <wx/slider.h>
 #include <wx/spinctrl.h>
 #include <wx/tglbtn.h>
+#include <wx/time.h>
 
 #include <windows.h>
 #include <initguid.h>  // define the PROPID_ACC_* GUIDs in this translation unit
@@ -31,6 +32,30 @@ namespace a11y {
 
 namespace {
 
+// ---- Focus prefix (prefixNextFocus) ---------------------------------------------------
+struct FocusPrefix {
+    wxString text;
+    wxLongLong until = 0;
+    wxWindow* window = nullptr;  // the control that took it; null until one asks for its name
+};
+FocusPrefix& focusPrefix() {
+    static FocusPrefix p;
+    return p;
+}
+
+// The prefix for 'w', if it is the control that has (or takes) the pending prefix.
+wxString prefixFor(wxWindow* w) {
+    FocusPrefix& p = focusPrefix();
+    if (p.text.empty()) return {};
+    if (wxGetLocalTimeMillis() > p.until) {
+        p = FocusPrefix();
+        return {};
+    }
+    if (w != wxWindow::FindFocus()) return {};
+    if (!p.window) p.window = w;
+    return p.window == w ? p.text : wxString();
+}
+
 // ---- wxAccessible override ------------------------------------------------------------
 class NamedAccessible : public wxAccessible {
 public:
@@ -41,7 +66,14 @@ public:
     bool graphic = false;
 
     wxAccStatus GetName(int childId, wxString* out) override {
-        if (childId != wxACC_SELF || name.empty()) return wxACC_NOT_IMPLEMENTED;
+        if (childId != wxACC_SELF) return wxACC_NOT_IMPLEMENTED;
+        const wxString prefix = prefixFor(GetWindow());
+        if (!prefix.empty()) {
+            const wxString own = name.empty() ? wxControl::RemoveMnemonics(GetWindow()->GetLabel()) : name;
+            *out = own.empty() ? prefix : prefix + ", " + own;
+            return wxACC_OK;
+        }
+        if (name.empty()) return wxACC_NOT_IMPLEMENTED;
         *out = name;
         return wxACC_OK;
     }
@@ -125,12 +157,18 @@ HWND spinBuddy(wxWindow* w, HWND hwnd) {
     return reinterpret_cast<HWND>(::SendMessageW(hwnd, UDM_GETBUDDY, 0, 0));
 }
 
-void annotate(wxWindow* w, const MSAAPROPID& prop, const wxString& text) {
+// onWindow: annotate the window itself as well as a spin control's edit. Not for the name and the
+// value: oleacc applies annotations to the IAccessible a client gets, over the window's own
+// NamedAccessible, so they would hide a live value (setValueSource) or a focus prefix
+// (prefixNextFocus), and NamedAccessible already gives them.
+void annotate(wxWindow* w, const MSAAPROPID& prop, const wxString& text, bool onWindow) {
     HWND hwnd = static_cast<HWND>(w->GetHWND());
     IAccPropServices* svc = services();
     if (!hwnd || !svc) return;
-    svc->SetHwndPropStr(hwnd, kClient, CHILDID_SELF, prop, text.wc_str());
-    track(w, hwnd);
+    if (onWindow) {
+        svc->SetHwndPropStr(hwnd, kClient, CHILDID_SELF, prop, text.wc_str());
+        track(w, hwnd);
+    }
     if (HWND buddy = spinBuddy(w, hwnd)) {
         svc->SetHwndPropStr(buddy, kClient, CHILDID_SELF, prop, text.wc_str());
         // UI Automation's edit proxy reports MSAA help as HelpText; JAWS and NVDA read the
@@ -145,19 +183,28 @@ void annotate(wxWindow* w, const MSAAPROPID& prop, const wxString& text) {
 void setName(wxWindow* w, const wxString& name) {
     if (!w) return;
     accessibleFor(w)->name = name;
-    annotate(w, PROPID_ACC_NAME, name);
+    annotate(w, PROPID_ACC_NAME, name, false);
 }
 
 void setDescription(wxWindow* w, const wxString& description) {
     if (!w) return;
     accessibleFor(w)->description = description;
-    annotate(w, PROPID_ACC_DESCRIPTION, description);
+    annotate(w, PROPID_ACC_DESCRIPTION, description, true);
 }
 
 void setValue(wxWindow* w, const wxString& value) {
     if (!w) return;
-    accessibleFor(w)->value = value;
-    annotate(w, PROPID_ACC_VALUE, value);
+    NamedAccessible* acc = accessibleFor(w);
+    acc->value = value;
+    annotate(w, PROPID_ACC_VALUE, value, false);
+}
+
+bool prefixNextFocus(const wxString& prefix, int ms) {
+    FocusPrefix& p = focusPrefix();
+    p = FocusPrefix();
+    p.text = prefix;
+    p.until = wxGetLocalTimeMillis() + ms;
+    return true;
 }
 
 wxString spokenText(wxWindow* w) {
@@ -183,6 +230,14 @@ wxString spokenText(wxWindow* w) {
 void setValueSource(wxWindow* w, std::function<wxString()> source) {
     if (!w) return;
     accessibleFor(w)->valueSource = std::move(source);
+    // oleacc applies annotations to the IAccessible a client gets, whoever implements it. A value
+    // annotated by an earlier setValue is only brought up to date after wxEVT_SLIDER, which comes
+    // after the trackbar's value change event, so JAWS would read the previous value.
+    HWND hwnd = static_cast<HWND>(w->GetHWND());
+    if (IAccPropServices* svc = services(); hwnd && svc) {
+        MSAAPROPID props[] = {PROPID_ACC_VALUE};
+        svc->ClearHwndProps(hwnd, kClient, CHILDID_SELF, props, ARRAYSIZE(props));
+    }
 }
 
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {

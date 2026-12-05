@@ -44,7 +44,9 @@ private:
     wxString noReplyMessage() const;
     void refreshPage();
     void onPageChanged();
-    void showPage(int tab);  // notebook tab 1..6; moves the focus into the page
+    // Notebook tab 1..6; moves the focus into the page. sayTab: the screen reader says the tab's
+    // name before the control the focus moves to.
+    void showPage(int tab, bool sayTab = false);
     void ensureMixer();
     void speakLevels();
     void loadQuickWorkspace();

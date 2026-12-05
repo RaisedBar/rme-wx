@@ -337,10 +337,7 @@ void MainFrame::buildMenu() {
                                             "sets the faders per bank.", n, mixer_->bankSize()), false);
     }, ID_Strip1, ID_Strip8);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
-        const int t = e.GetId() - ID_Page1 + 1;
-        showPage(t);
-        // The screen reader says only the control the focus moved to; say the tab's name first.
-        announcer_.post("page", wxString(kTabNames[t - 1]) + ", " + a11y::spokenText(wxWindow::FindFocus()));
+        showPage(e.GetId() - ID_Page1 + 1, true);
     }, ID_Page1, ID_Page6);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (e.IsChecked() && !splitter_->IsSplit())
@@ -409,9 +406,14 @@ int MainFrame::currentPage() const {
     return t <= 4 ? t : 1;  // Control Room and Global are on OSC page 1
 }
 
-void MainFrame::showPage(int t) {
+void MainFrame::showPage(int t, bool sayTab) {
     if (t < 1 || t > kTabCount) return;
     if (tab() != t) book_->SetSelection(static_cast<size_t>(t - 1));  // sends the page change
+    // The screen reader says only the control the focus moves to. Put the tab's name in front of
+    // that control's name while it takes the focus, so the focus speech says the tab first. Set
+    // after SetSelection, which may already have moved the focus into the page.
+    wxWindow* before = wxWindow::FindFocus();
+    const bool prefixed = sayTab && a11y::prefixNextFocus(kTabNames[t - 1]);
     if (t == 1)
         mixer_->takeFocus();
     else if (t == kTabControlRoom)
@@ -420,6 +422,12 @@ void MainFrame::showPage(int t) {
         global_->takeFocus();
     else
         pages_[t - 2]->takeFocus();
+    wxWindow* after = wxWindow::FindFocus();
+    // No focus change (it was already there), or no prefix on this platform: announce it instead.
+    if (sayTab && (!prefixed || after == before)) {
+        if (prefixed) a11y::prefixNextFocus({}, 0);
+        announcer_.post("page", wxString(kTabNames[t - 1]) + ", " + a11y::spokenText(after));
+    }
 }
 
 void MainFrame::ensureMixer() {

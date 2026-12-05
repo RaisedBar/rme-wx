@@ -19,6 +19,11 @@ void setValue(wxWindow* w, const wxString& value);
 // A trackbar tells screen readers its value changed before it tells the program it moved, so a
 // stored value would still be the old one when JAWS reads it. Elsewhere setValue is used.
 void setValueSource(wxWindow* w, std::function<wxString()> source);
+// Windows: the next control to get the focus, within 'ms', says 'prefix' before its name
+// ("Control Room, Main out volume"), for as long as it keeps the focus within that time. The
+// screen reader's own focus speech then says it, in order; a separate announcement made at the
+// same time is cut off by the focus speech. Returns false where this is not supported.
+bool prefixNextFocus(const wxString& prefix, int ms = 1500);
 // What a screen reader would say for a control on focus: its name, type and value or state,
 // e.g. "Volume slider -6.0 dB", "Mono check box not checked". Used to announce a control together
 // with something the screen reader does not say itself, such as the tab it is on.
