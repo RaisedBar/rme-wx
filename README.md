@@ -43,7 +43,7 @@ presets turn vcpkg manifest mode off.
 | Project | Contents |
 |---|---|
 | `src/core` (static lib, no GUI) | `Osc` (OSC 1.0 messages and bundles), `UdpSocket` (non-blocking UDP, polled), `Scale` (RME fader and frequency curves, value text), `Params` (the RME OSC table), `Link` (is TotalMix sending / answering?), `PortCheck` (which program holds a UDP port), `VoiceCommand` (voice command language and parser), `CommandSequencer` (runs a voice command across TotalMix's pages) |
-| `src/app` | Main frame, `MixerPanel` (page 1), `PagePanel` (pages 2 to 4, built from the table), `BusSelector`, `ParamControls`, settings, accessibility layer |
+| `src/app` | Main frame, `MixerPanel` (page 1), `PagePanel` (pages 2 to 4, and the Control Room and Global tabs, built from the table), `BusSelector`, `ParamControls`, settings, accessibility layer |
 | `tests` | Core tests: OSC encoding, bundles, malformed packets, scales, table, UDP loopback |
 | `tools` | `a11y-audit.ps1`: checks that every control in the running app has an MSAA and UIA name |
 
@@ -65,19 +65,29 @@ delay (`debounceSeconds`).
 ## How it works
 
 TotalMix FX's OSC is page based, in the style of a Mackie controller. TotalMix sends data for only
-one page at a time, so each page is a tab here:
+one page at a time, so each page is a tab here. Alt+1 to Alt+6 go to the tabs:
 
-| Tab (Alt+1 to 4) | OSC page | Contents |
-|---|---|---|
-| TotalMix | `/1/` | Row (Inputs / Playbacks / Outputs), navigation, a bank of channel strips, Control Room, Global |
-| Channel Settings | `/2/` | One channel: fader, settings (gain, 48V, phase, width, FX send, ...), low cut, EQ, dynamics, auto level |
-| FX and Snapshots | `/3/` | Reverb, echo, snapshots 1 to 8, mute / solo / fader groups, recorder (DURec), undo / redo |
-| Room EQ | `/4/` | One output: delay, volume correction, 9 bands. TotalMix switches to the Outputs row. |
+1. **Mixer** (OSC page `/1/`): the row (Inputs / Playbacks / Outputs), navigation and a bank of
+   channel strips.
+2. **Channel Settings** (`/2/`): one channel's fader, settings (gain, 48V, phase, width, FX send,
+   ...), low cut, EQ, dynamics and auto level.
+3. **FX and Snapshots** (`/3/`): reverb, echo, snapshots 1 to 8, mute / solo / fader groups, the
+   recorder (DURec), undo / redo.
+4. **Room EQ** (`/4/`): one output's delay, volume correction and 9 bands. TotalMix switches to the
+   Outputs row.
+5. **Control Room** (part of `/1/`): main out volume, dim, recall, mono, speaker B, speaker B
+   linked, mute FX, external in and talkback.
+6. **Global** (part of `/1/`): global mute, global solo and trim gains.
 
-Changing tabs sends `/1` to `/4`, and TotalMix FX re-sends the whole page. F5 refreshes the current page.
+Changing tabs sends `/1` to `/4`; the Control Room and Global tabs send `/1`. TotalMix FX then
+re-sends the whole page. F5 refreshes the current page.
+
+On every tab, Tab and Shift+Tab stay within the page: Tab from the last control goes back to the
+first. Ctrl+Tab and Ctrl+Shift+Tab change the tab.
 
 The Mixer tab looks like TotalMix FX. The row selector and bank navigation are at the top. The channel
-strips run left to right, and Control Room is on the right. Each strip shows, top to bottom:
+strips run left to right. TotalMix FX's Control Room and Global sections have tabs of their own, so
+Tab goes from the last strip's last control back to the row selector. Each strip shows, top to bottom:
 
 - gain and 48V (Inputs row only)
 - pan

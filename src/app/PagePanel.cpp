@@ -4,7 +4,7 @@
 
 #include "Accessibility.h"
 
-PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page)
+PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page, const std::string& onlyGroup)
     : wxScrolledWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL),
       ctx_(ctx),
       page_(page) {
@@ -12,6 +12,7 @@ PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page)
     auto* wrap = new wxWrapSizer(wxHORIZONTAL);
     const auto params = rme::paramsForPage(page);
     for (const std::string& group : rme::groupsForPage(page)) {
+        if (!onlyGroup.empty() && group != onlyGroup) continue;
         if (group == "Row") {
             bus_ = std::make_unique<BusSelector>(this, ctx_, page);
             wrap->Add(bus_->sizer(), 0, wxALL, FromDIP(4));
@@ -23,7 +24,9 @@ PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page)
         const bool unboxed = page == 2 && (group == "Fader" || group == "Settings");
         wxSizer* box = nullptr;
         wxWindow* sb = this;
-        if (unboxed) {
+        if (!onlyGroup.empty()) {
+            box = new wxBoxSizer(wxVERTICAL);
+        } else if (unboxed) {
             box = new wxBoxSizer(wxVERTICAL);
             auto* heading = new wxStaticText(this, wxID_ANY, wxString::FromUTF8(group));
             heading->SetFont(heading->GetFont().Bold());

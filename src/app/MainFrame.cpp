@@ -86,7 +86,7 @@ enum {
     ID_Strip1,
     ID_Strip8 = ID_Strip1 + 7,
     ID_Page1,
-    ID_Page4 = ID_Page1 + 3,
+    ID_Page6 = ID_Page1 + 5,
     ID_ShowLog,
     ID_ClearLog,
     ID_Shortcuts,
@@ -98,7 +98,12 @@ enum {
 constexpr int64_t kVoiceQuietMs = 1000;  // after a voice command, while TotalMix re-sends the page
 const char* kAppTitle = "TotalMix Access";
 constexpr int64_t kQuietMs = 1500;
-const char* const kPageNames[4] = {"Mixer", "Channel Settings", "FX and Snapshots", "Room EQ"};
+// Notebook tabs. The first four are TotalMix FX's OSC pages 1 to 4; Control Room and Global
+// are parts of OSC page 1 with tabs of their own.
+constexpr int kTabCount = 6;
+const char* const kTabNames[kTabCount] = {"Mixer", "Channel Settings", "FX and Snapshots", "Room EQ", "Control Room", "Global"};
+constexpr int kTabControlRoom = 5;
+constexpr int kTabGlobal = 6;
 
 int64_t nowMs() { return wxGetLocalTimeMillis().GetValue(); }
 
@@ -168,11 +173,15 @@ MainFrame::MainFrame()
     book_ = new wxNotebook(splitter_, wxID_ANY);
     a11y::setName(book_, "Pages");
     mixer_ = new MixerPanel(book_, ctx_, settings_.bankSize);
-    book_->AddPage(mixer_, kPageNames[0], true);
+    book_->AddPage(mixer_, kTabNames[0], true);
     for (int p = 2; p <= 4; ++p) {
         pages_[p - 2] = new PagePanel(book_, ctx_, p);
-        book_->AddPage(pages_[p - 2], kPageNames[p - 1]);
+        book_->AddPage(pages_[p - 2], kTabNames[p - 1]);
     }
+    controlRoom_ = new PagePanel(book_, ctx_, 1, "Control Room");
+    book_->AddPage(controlRoom_, kTabNames[kTabControlRoom - 1]);
+    global_ = new PagePanel(book_, ctx_, 1, "Global");
+    book_->AddPage(global_, kTabNames[kTabGlobal - 1]);
     for (size_t i = 0; i < book_->GetPageCount(); ++i) keepTabInPage(book_->GetPage(i));
     mixer_->onOpenSettings = [this](int strip, const wxString& name) {
         // setOffsetInBank selects the page 2 channel relative to the page 1 bank start.
@@ -257,8 +266,8 @@ void MainFrame::buildMenu() {
     voice->Append(ID_VoiceSettings, "Voice &Settings...");
 
     auto* view = new wxMenu;
-    for (int p = 1; p <= 4; ++p)
-        view->Append(ID_Page1 + p - 1, wxString::Format("&%d %s\tAlt+%d", p, kPageNames[p - 1], p));
+    for (int p = 1; p <= kTabCount; ++p)
+        view->Append(ID_Page1 + p - 1, wxString::Format("&%d %s\tAlt+%d", p, kTabNames[p - 1], p));
     view->AppendSeparator();
     view->AppendCheckItem(ID_ShowLog, "OSC &Log")->Check(true);
     view->Append(ID_ClearLog, "&Clear Log");
@@ -282,7 +291,7 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkConnection(); }, ID_Check);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         refreshPage();
-        announceStatus("Refreshing " + wxString(kPageNames[currentPage() - 1]), false);
+        announceStatus("Refreshing " + wxString(kTabNames[tab() - 1]), false);
     }, ID_Refresh);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { loadQuickWorkspace(); }, ID_QuickWorkspace);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
@@ -293,7 +302,7 @@ void MainFrame::buildMenu() {
     }, ID_RowInputs, ID_RowOutputs);
     // Alt+Up / Alt+Down: Inputs <-> Playbacks <-> Outputs, only while the Mixer tab is shown.
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
-        if (currentPage() != 1) {
+        if (tab() != 1) {
             announcer_.post("row", "Alt+Up and Alt+Down change the row on the Mixer tab");
             return;
         }
@@ -327,7 +336,7 @@ void MainFrame::buildMenu() {
             announceStatus(wxString::Format("There is no strip %d: the bank has %d. TotalMix > OSC Settings (Ctrl+M) "
                                             "sets the faders per bank.", n, mixer_->bankSize()), false);
     }, ID_Strip1, ID_Strip8);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& e) { showPage(e.GetId() - ID_Page1 + 1); }, ID_Page1, ID_Page4);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& e) { showPage(e.GetId() - ID_Page1 + 1); }, ID_Page1, ID_Page6);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (e.IsChecked() && !splitter_->IsSplit())
             splitter_->SplitHorizontally(book_, log_, -FromDIP(130));
@@ -358,6 +367,8 @@ void MainFrame::showShortcuts() {
         "  Alt+2  Channel Settings\n"
         "  Alt+3  FX and Snapshots\n"
         "  Alt+4  Room EQ\n"
+        "  Alt+5  Control Room\n"
+        "  Alt+6  Global\n"
         "  Ctrl+Tab / Ctrl+Shift+Tab  next / previous page\n"
         "\n"
         "Mixer:\n"
@@ -383,22 +394,31 @@ void MainFrame::showShortcuts() {
         "Keyboard Shortcuts", wxOK | wxICON_INFORMATION, this);
 }
 
-int MainFrame::currentPage() const {
+int MainFrame::tab() const {
     const int sel = book_->GetSelection();
     return sel == wxNOT_FOUND ? 1 : sel + 1;
 }
 
-void MainFrame::showPage(int page) {
-    if (page < 1 || page > 4) return;
-    if (currentPage() != page) book_->SetSelection(static_cast<size_t>(page - 1));  // sends the page change
-    if (page == 1)
+int MainFrame::currentPage() const {
+    const int t = tab();
+    return t <= 4 ? t : 1;  // Control Room and Global are on OSC page 1
+}
+
+void MainFrame::showPage(int t) {
+    if (t < 1 || t > kTabCount) return;
+    if (tab() != t) book_->SetSelection(static_cast<size_t>(t - 1));  // sends the page change
+    if (t == 1)
         mixer_->takeFocus();
+    else if (t == kTabControlRoom)
+        controlRoom_->takeFocus();
+    else if (t == kTabGlobal)
+        global_->takeFocus();
     else
-        pages_[page - 2]->takeFocus();
+        pages_[t - 2]->takeFocus();
 }
 
 void MainFrame::ensureMixer() {
-    if (currentPage() != 1) showPage(1);
+    if (tab() != 1) showPage(1);
 }
 
 void MainFrame::onPageChanged() {
@@ -916,7 +936,7 @@ void MainFrame::showSettings() {
 
 void MainFrame::speakLevels() {
     wxString text;
-    switch (currentPage()) {
+    switch (tab()) {
         case 1:
             text = mixer_->levelSummary(wxWindow::FindFocus());
             if (text.empty()) text = "Move to a channel strip to hear its level";
@@ -953,7 +973,7 @@ void MainFrame::renameChannel() {
         return;
     }
     const int row = mixer_->row();
-    const int page = currentPage();
+    const int page = tab();
     wxWindow* const focus = wxWindow::FindFocus();
     const wxString rowName = BusSelector::rowName(row);
     wxString name;
@@ -1164,7 +1184,7 @@ void MainFrame::checkRename(int64_t now) {
     const PendingRename r = p;
     rename_.reset();
     std::vector<wxString> shown;
-    if (currentPage() == 2)
+    if (tab() == 2)
         shown.push_back(pages_[0]->channelName());
     else
         shown = mixer_->stripNames();
@@ -1175,7 +1195,7 @@ void MainFrame::checkRename(int64_t now) {
     };
     if (r.focus && r.focus->IsShownOnScreen())
         r.focus->SetFocus();
-    else if (currentPage() == 1)
+    else if (tab() == 1)
         mixer_->takeFocus();
     const bool sameRow = mixer_->row() == r.row;
     if (!r.newName.empty() && has(r.newName)) {

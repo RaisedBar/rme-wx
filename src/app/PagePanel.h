@@ -2,11 +2,15 @@
 // (reverb, echo, snapshots, groups, recorder) or page 4 (Room EQ). Each group of the table
 // is a static box (announced by screen readers as a grouping) with a 3-column grid:
 // label, control, value.
+//
+// With a group given, the page holds only that group of the OSC page's table, without a group
+// box: the notebook tab names it. Control Room and Global are built this way from page 1.
 #pragma once
 
 #include <wx/scrolwin.h>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "AppContext.h"
@@ -15,7 +19,7 @@
 
 class PagePanel : public wxScrolledWindow {
 public:
-    PagePanel(wxWindow* parent, AppContext& ctx, int page);
+    PagePanel(wxWindow* parent, AppContext& ctx, int page, const std::string& onlyGroup = {});
     ~PagePanel() override;
 
     int page() const { return page_; }

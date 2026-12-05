@@ -44,7 +44,7 @@ private:
     wxString noReplyMessage() const;
     void refreshPage();
     void onPageChanged();
-    void showPage(int page);  // 1..4; moves the focus into the page
+    void showPage(int tab);  // notebook tab 1..6; moves the focus into the page
     void ensureMixer();
     void speakLevels();
     void loadQuickWorkspace();
@@ -52,7 +52,8 @@ private:
     void renameChannel();
     void checkRename(int64_t now);
     void showShortcuts();
-    int currentPage() const;
+    int tab() const;          // notebook tab, 1..6
+    int currentPage() const;  // TotalMix FX OSC page, 1..4, of the tab shown
 
     // Voice control.
     void startVoice();
@@ -89,6 +90,8 @@ private:
     uint64_t noiseShown_ = 0;     // seq_.noiseVersion() last reported
     uint64_t submixesShown_ = 0;  // seq_.submixesVersion() last given to mixer_
     PagePanel* pages_[3] = {};  // pages 2, 3, 4
+    PagePanel* controlRoom_ = nullptr;  // tab 5, part of OSC page 1
+    PagePanel* global_ = nullptr;       // tab 6, part of OSC page 1
     wxTextCtrl* log_ = nullptr;
 
     wxString pendingLog_;

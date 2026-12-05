@@ -102,34 +102,8 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
     stripsWin_->SetSizer(stripsSizer_);
     buildStrips(bankSize);
 
-    // Control Room and Global, on the right as in TotalMix FX.
-    auto* right = new wxBoxSizer(wxVERTICAL);
-    auto* cr = new wxStaticBoxSizer(wxVERTICAL, this, "Control Room");
-    for (const rme::ParamDef* d : rme::paramsForPage(1)) {
-        if (d->group != "Control Room") continue;
-        const bool fader = d->kind == Kind::Fader;
-        fixed_.push_back(std::make_unique<ParamControl>(cr->GetStaticBox(), ctx_, *d, std::string(), fader));
-        if (fader)
-            fixed_.back()->addToColumn(cr);
-        else
-            cr->Add(fixed_.back()->control(), 0, wxALL, FromDIP(2));
-    }
-    right->Add(cr, 0, wxEXPAND | wxALL, pad);
-    auto* global = new wxStaticBoxSizer(wxVERTICAL, this, "Global");
-    for (const rme::ParamDef* d : rme::paramsForPage(1)) {
-        if (d->group != "Global") continue;
-        fixed_.push_back(std::make_unique<ParamControl>(global->GetStaticBox(), ctx_, *d));
-        global->Add(fixed_.back()->control(), 0, wxALL, FromDIP(2));
-    }
-    right->Add(global, 0, wxEXPAND | wxALL, pad);
-    // In the tab order they come before the strips, so the last strip's last control is the page's
-    // last stop and Tab goes from there back to the first (MainFrame keeps Tab within the page).
-    cr->GetStaticBox()->MoveBeforeInTabOrder(stripsWin_);
-    global->GetStaticBox()->MoveBeforeInTabOrder(stripsWin_);
-
     auto* middle = new wxBoxSizer(wxHORIZONTAL);
     middle->Add(stripsWin_, 1, wxEXPAND | wxALL, pad);
-    middle->Add(right, 0, wxEXPAND);
 
     auto* main = new wxBoxSizer(wxVERTICAL);
     main->Add(top, 0, wxEXPAND);
