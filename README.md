@@ -153,7 +153,8 @@ once Voice > Learn Channel Names has run.
 - On the Mixer tab, Alt+Up / Alt+Down move to the previous / next row (Inputs, Playbacks, Outputs),
   and the new row is spoken. Ctrl+Shift+I / P / O jump to a row directly.
 - Ctrl+1 to Ctrl+8 move to the first control (normally the fader) of strip 1 to 8 in the bank shown,
-  from any tab. Ctrl+Shift+S moves to the Submix list.
+  from any tab. Ctrl+Left and Ctrl+Right go to the previous and next bank. Ctrl+Shift+S moves to
+  the Submix list.
 - Ctrl+Shift+L speaks the level of the strip with the focus, or of the channel on Channel Settings.
   Levels are never announced on their own.
 - Mixer > Check for Noise finds channels that make noise (hum, hiss, buzz) while nothing is playing.

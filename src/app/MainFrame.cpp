@@ -243,8 +243,8 @@ void MainFrame::buildMenu() {
     mix->Append(ID_RowPrev, "Previous &Row\tAlt+Up");
     mix->Append(ID_RowNext, "Next Ro&w\tAlt+Down");
     mix->AppendSeparator();
-    mix->Append(ID_BankPrev, "Previous &Bank\tCtrl+Shift+Left");
-    mix->Append(ID_BankNext, "&Next Bank\tCtrl+Shift+Right");
+    mix->Append(ID_BankPrev, "Previous &Bank\tCtrl+Left");
+    mix->Append(ID_BankNext, "&Next Bank\tCtrl+Right");
     mix->Append(ID_TrackPrev, "Previous &Channel\tAlt+Shift+Left");
     mix->Append(ID_TrackNext, "Next C&hannel\tAlt+Shift+Right");
     mix->AppendSeparator();
@@ -376,7 +376,7 @@ void MainFrame::showShortcuts() {
         "  Ctrl+Shift+S  go to the Submix list\n"
         "  Ctrl+Shift+I / P / O  Inputs / Playbacks / Outputs row\n"
         "  Alt+Up / Alt+Down  previous / next row\n"
-        "  Ctrl+Shift+Left / Right  previous / next bank\n"
+        "  Ctrl+Left / Right  previous / next bank\n"
         "  Alt+Shift+Left / Right  previous / next channel\n"
         "  Ctrl+Shift+L  speak the level of the channel strip with the focus\n"
         "  Mixer > Learn Submix Names  names the entries of the Submix list (also done on connecting)\n"
