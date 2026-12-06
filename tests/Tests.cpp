@@ -858,6 +858,81 @@ static void testSequencer() {
         CHECK(f && !f->ok && f->text == "No reply from TotalMix FX");
         CHECK(h.seq.submixes().empty());
     }
+    // A saved layout, as the app keeps it in settings.xml after a scan.
+    CommandSequencer::Layout saved;
+    {
+        SeqHarness h;
+        setup(h, false);
+        outputs(h);
+        CHECK(h.seq.startSubmixScan(1, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(f && f->ok);
+        saved = h.seq.layout();
+        CHECK(saved.submixes.size() == 10 && !saved.rowLast[2].empty() && saved.rowStrips[0].size() == 9);
+    }
+    {  // The saved layout fits: used at once, without selecting any submix.
+        SeqHarness h;
+        setup(h, false);
+        outputs(h);
+        h.tm.bankStart = 2;
+        CHECK(h.seq.startLayoutCheck(saved, 1, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(f && f->ok && f->text == "Using the submix names learned before");
+        CHECK(h.seq.takeNotice().empty());
+        CHECK(h.now < 3000);
+        CHECK(h.seq.submixes().size() == 10 && h.seq.submixes()[1].name == "K2600");
+        CHECK(h.seq.channelLimit(Bus::Input) == 9 && h.seq.channelLimit(Bus::Output) > 0);
+        bool selected = false;
+        for (const auto& l : h.tm.log) selected = selected || l.rfind("/setSubmix", 0) == 0;
+        CHECK(!selected && !h.tm.crashed);
+        CHECK(h.tm.bankStart == 2 && h.tm.page == 1);
+    }
+    {  // The submix shown was renamed in TotalMix FX: says so and learns the names again.
+        SeqHarness h;
+        setup(h, false);
+        outputs(h);
+        h.tm.names[2][0] = "Monitors";
+        h.tm.submixNames[0] = "Monitors";
+        CHECK(h.seq.startLayoutCheck(saved, 1, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(!h.seq.takeNotice().empty());
+        CHECK(f && f->ok && f->text == "Learned 10 submix names");
+        CHECK(h.seq.submixes()[0].name == "Monitors" && !h.tm.crashed);
+    }
+    {  // A channel of the bank shown is not in the saved layout: learns again.
+        SeqHarness h;
+        setup(h, false);
+        outputs(h);
+        h.tm.names[0][3] = "Guitar";
+        CHECK(h.seq.startLayoutCheck(saved, 1, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(!h.seq.takeNotice().empty() && f && f->ok && f->text == "Learned 10 submix names");
+    }
+    {  // A submix number past the outputs (e.g. a hand-edited file) is never trusted.
+        SeqHarness h;
+        setup(h, false);
+        outputs(h);
+        auto bad = saved;
+        bad.submixes.push_back({99, "Nowhere"});
+        CHECK(h.seq.startLayoutCheck(bad, 1, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(f && f->ok && f->text == "Learned 10 submix names" && !h.tm.crashed);
+    }
+    {  // A rename in the app changes the layout's names.
+        SeqHarness h;
+        setup(h, false);
+        outputs(h);
+        CHECK(h.seq.startLayoutCheck(saved, 1, h.now, err));
+        CHECK(h.run(120000));
+        const uint64_t v = h.seq.submixesVersion();
+        h.seq.renameInLayout(Bus::Output, "K2600", "Kurzweil");
+        CHECK(h.seq.submixesVersion() > v && h.seq.submixes()[1].name == "Kurzweil");
+        const auto l = h.seq.layout();
+        CHECK(std::find(l.rowStrips[2].begin(), l.rowStrips[2].end(), "Kurzweil") != l.rowStrips[2].end());
+        CHECK(std::find(l.rowStrips[2].begin(), l.rowStrips[2].end(), "K2600") == l.rowStrips[2].end());
+        h.seq.renameInLayout(Bus::Output, "Kurzweil", "");  // TotalMix's default name: unknown, kept
+        CHECK(h.seq.submixes()[1].name == "Kurzweil");
+    }
 }
 
 static void testRenameLearned() {

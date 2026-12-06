@@ -112,10 +112,17 @@ the app learns the names when it connects:
    with the same strip as before.
 3. It selects each submix in turn up to the last output, then selects the original one again.
 
-This takes up to a minute and is not spoken, apart from the result. **Mixer > Learn Submix Names**
-does it again, e.g. after renaming outputs or changing channels in TotalMix FX. Until then, the list
-holds only the submix shown, and **Bank start** is unavailable. TotalMix FX shortens submix names to 11
-characters. A submix chosen in TotalMix FX itself is spoken ("Submix Phones 1/2").
+This takes a minute or more. The app says when it starts and when it has finished, and refuses
+changes in between, because they would land on whatever channel the scan is showing. Until then, the
+list holds only the submix shown, and **Bank start** is unavailable.
+
+What it learns is saved in `settings.xml`, so the next start does not scan. It checks the saved names
+instead, in about half a second: the submix shown, and every channel of the bank shown, must be among
+them, and no submix number may be past the outputs. If they are not, the app says so and scans again.
+Rename Channel in this app updates the saved names. **Mixer > Learn Submix Names** scans again, e.g.
+after renaming outputs or changing channels in TotalMix FX that the check would not notice. TotalMix
+FX shortens submix names to 11 characters. A submix chosen in TotalMix FX itself is spoken ("Submix
+Phones 1/2").
 
 **Bank start** goes up to the highest channel number known to exist on the row: the number of strips
 at first (a stereo strip uses two numbers, so there are at least that many), or the exact last channel

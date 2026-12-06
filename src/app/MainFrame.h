@@ -67,6 +67,7 @@ private:
     void learnChannelNames();
     void learnSubmixNames();
     void learnSubmixNamesOnce();
+    void saveLayout();  // what the submix scan learned, into settings.xml
     void checkNoise();
     // Channel names for the parser: learned ones (with numbers) and the bank shown.
     std::vector<rme::voice::NamedChannel> voiceNames() const;
@@ -78,7 +79,9 @@ private:
     Settings settings_;
     rme::UdpSocket sock_;
     rme::Link link_;
-    ChangeAnnouncer announcer_;
+    ChangeAnnouncer announcer_;     // changes from TotalMix FX: settings_.announceDebounceSeconds
+    ChangeAnnouncer appAnnouncer_;  // the app's own news (bank, row, page, submix)
+    static constexpr int kAppAnnounceMs = 50;
     wxTimer timer_;
     rme::voice::CommandSequencer seq_;
     std::unique_ptr<VoiceInput> voice_;

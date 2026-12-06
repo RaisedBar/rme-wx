@@ -140,7 +140,7 @@ wxString totalMixFolder() {
 }  // namespace
 
 MainFrame::MainFrame()
-    : wxFrame(nullptr, wxID_ANY, kAppTitle, wxDefaultPosition, wxSize(1280, 860)), announcer_(this),
+    : wxFrame(nullptr, wxID_ANY, kAppTitle, wxDefaultPosition, wxSize(1280, 860)), announcer_(this), appAnnouncer_(this),
       timer_(this),
       seq_([this](const rme::OscMessage& m) { send(m); }) {
     {
@@ -154,6 +154,7 @@ MainFrame::MainFrame()
     wxString error;
     firstRun_ = !SettingsStore::load(settings_, error);
     announcer_.setDelayMs(static_cast<int>(settings_.announceDebounceSeconds * 1000.0 + 0.5));
+    appAnnouncer_.setDelayMs(kAppAnnounceMs);
 
     ctx_.refuseChange = [this]() {
         if (!seq_.busy()) return false;
@@ -170,7 +171,9 @@ MainFrame::MainFrame()
     ctx_.announceChange = [this](const wxString& key, const wxString& text) {
         // A voice command walks TotalMix FX through pages and channels; only its result is spoken.
         if (seq_.busy() || nowMs() < voiceQuietUntil_) return;
-        announcer_.post(key, text);
+        // Changes from TotalMix FX are keyed by OSC address ("/1/mastervolume") and wait until a
+        // knob has settled; the app's own news (bank, row, submix) only until its names have arrived.
+        (key.StartsWith("/") ? announcer_ : appAnnouncer_).post(key, text);
     };
     ctx_.announceStatus = [this](const wxString& text, bool problem) { announceStatus(text, problem); };
     ctx_.beginQuiet = [this]() { quietUntil_ = nowMs() + kQuietMs; };
@@ -197,7 +200,7 @@ MainFrame::MainFrame()
         // setOffsetInBank selects the page 2 channel relative to the page 1 bank start.
         ctx_.sendFloat(rme::kSetOffsetInBank, static_cast<float>(strip));
         showPage(2);
-        announcer_.post("page", "Channel Settings, " + name);
+        appAnnouncer_.post("page", "Channel Settings, " + name);
     };
     book_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
         onPageChanged();
@@ -308,21 +311,21 @@ void MainFrame::buildMenu() {
         ensureMixer();
         const int row = e.GetId() - ID_RowInputs;
         mixer_->selectRow(row);
-        announcer_.post("row", BusSelector::rowName(row) + " row");
+        appAnnouncer_.post("row", BusSelector::rowName(row) + " row");
     }, ID_RowInputs, ID_RowOutputs);
     // Alt+Up / Alt+Down: Inputs <-> Playbacks <-> Outputs, only while the Mixer tab is shown.
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (tab() != 1) {
-            announcer_.post("row", "Alt+Up and Alt+Down change the row on the Mixer tab");
+            appAnnouncer_.post("row", "Alt+Up and Alt+Down change the row on the Mixer tab");
             return;
         }
         const int row = std::clamp(mixer_->row() + (e.GetId() == ID_RowNext ? 1 : -1), 0, 2);
         if (row == mixer_->row()) {
-            announcer_.post("row", BusSelector::rowName(row) + (row == 0 ? " row, first" : " row, last"));
+            appAnnouncer_.post("row", BusSelector::rowName(row) + (row == 0 ? " row, first" : " row, last"));
             return;
         }
         mixer_->selectRow(row);
-        announcer_.post("row", BusSelector::rowName(row) + " row");
+        appAnnouncer_.post("row", BusSelector::rowName(row) + " row");
     }, ID_RowPrev, ID_RowNext);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         ensureMixer();
@@ -436,7 +439,7 @@ void MainFrame::showPage(int t, bool sayTab) {
     // No focus change (it was already there), or no prefix on this platform: announce it instead.
     if (sayTab && (!prefixed || after == before)) {
         if (prefixed) a11y::prefixNextFocus({}, 0);
-        announcer_.post("page", wxString(kTabNames[t - 1]) + ", " + a11y::spokenText(after));
+        appAnnouncer_.post("page", wxString(kTabNames[t - 1]) + ", " + a11y::spokenText(after));
     }
 }
 
@@ -557,7 +560,9 @@ void MainFrame::onTimer(wxTimerEvent&) {
         case rme::Link::Event::None: break;
     }
     checkRename(now);
-    if (const auto done = seq_.tick(now)) {
+    const auto done = seq_.tick(now);
+    if (const std::string notice = seq_.takeNotice(); !notice.empty()) announceStatus(wxString::FromUTF8(notice), false);
+    if (done) {
         voiceQuietUntil_ = now + kVoiceQuietMs;
         quietUntil_ = now + kQuietMs;
         if (done->ok && seq_.noiseVersion() != noiseShown_) {
@@ -578,12 +583,13 @@ void MainFrame::onTimer(wxTimerEvent&) {
         const int limits[3] = {seq_.channelLimit(rme::voice::Bus::Input), seq_.channelLimit(rme::voice::Bus::Playback),
                                seq_.channelLimit(rme::voice::Bus::Output)};
         mixer_->setChannelLimits(limits);
-        if (seq_.submixesVersion() != submixesShown_) {
-            submixesShown_ = seq_.submixesVersion();
-            std::vector<std::pair<int, wxString>> list;
-            for (const auto& s : seq_.submixes()) list.emplace_back(s.index, wxString::FromUTF8(s.name));
-            mixer_->setSubmixes(list);
-        }
+    }
+    if (seq_.submixesVersion() != submixesShown_) {  // after a scan, or a rename in the app
+        submixesShown_ = seq_.submixesVersion();
+        std::vector<std::pair<int, wxString>> list;
+        for (const auto& s : seq_.submixes()) list.emplace_back(s.index, wxString::FromUTF8(s.name));
+        mixer_->setSubmixes(list);
+        saveLayout();
     }
     if (voice_ && voice_->running() && ++voiceNamesTick_ >= 50) {  // about once a second
         voiceNamesTick_ = 0;
@@ -798,8 +804,33 @@ void MainFrame::checkNoise() {
 
 void MainFrame::learnSubmixNamesOnce() {
     // Names the entries of the Submix list when TotalMix FX first answers; Mixer > Learn
-    // Submix Names repeats it.
-    if (seq_.submixes().empty() && !seq_.busy()) learnSubmixNames();
+    // Submix Names repeats it. What the last scan learned is used instead if it still fits.
+    if (!seq_.submixes().empty() || seq_.busy()) return;
+    if (settings_.layout.empty()) {
+        learnSubmixNames();
+        return;
+    }
+    rme::voice::CommandSequencer::Layout saved;
+    for (const auto& [index, name] : settings_.layout.submixes) saved.submixes.push_back({index, name});
+    for (int b = 0; b < 3; ++b) {
+        saved.rowStrips[b] = settings_.layout.rowStrips[b];
+        saved.rowLast[b] = settings_.layout.rowLast[b];
+    }
+    std::string err;
+    if (!seq_.startLayoutCheck(saved, currentPage(), nowMs(), err)) announceStatus(wxString::FromUTF8(err), true);
+}
+
+void MainFrame::saveLayout() {
+    const auto l = seq_.layout();
+    Settings::Layout out;
+    for (const auto& s : l.submixes) out.submixes.emplace_back(s.index, s.name);
+    for (int b = 0; b < 3; ++b) {
+        out.rowStrips[b] = l.rowStrips[b];
+        out.rowLast[b] = l.rowLast[b];
+    }
+    settings_.layout = std::move(out);
+    wxString err;
+    if (!SettingsStore::save(settings_, err)) appendLog(err);
 }
 
 void MainFrame::showVoiceSettings() {
@@ -1166,6 +1197,17 @@ void MainFrame::renameChannel() {
     voiceQuietUntil_ = quietUntil_;  // no "Inputs row" while the workspace loads
     ctx_.sendFloat(rme::kLoadQuickWorkspace, static_cast<float>(slot));
     seq_.renameLearned(bus, number, utf8);
+    if (!seq_.submixes().empty()) {
+        if (utf8.empty()) {
+            // TotalMix FX's default name is not known here: learn the names again at the next start.
+            settings_.layout = {};
+            wxString saveErr;
+            if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+        } else {
+            seq_.renameInLayout(bus, name.ToStdString(wxConvUTF8), utf8);
+            saveLayout();
+        }
+    }
     updateVoiceNames();
     PendingRename r;
     r.at = nowMs() + kRenameLoadMs;

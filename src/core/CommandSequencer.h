@@ -100,6 +100,24 @@ public:
     // Counts up each time submixes() changes.
     uint64_t submixesVersion() const { return submixesVersion_; }
 
+    // What a submix scan learns: the submixes and each row's strips. Saved by the app, so that the
+    // scan, which takes a minute or more, need not run at every start.
+    struct Layout {
+        std::vector<Submix> submixes;
+        std::vector<std::string> rowStrips[3];  // Inputs, Playbacks, Outputs
+        std::string rowLast[3];                 // each row's last strip
+    };
+    Layout layout() const;
+    // Uses a saved layout if it fits what TotalMix FX shows: the submix shown and every strip of
+    // the bank shown are in it, and no submix number is past the outputs. Otherwise it scans as
+    // startSubmixScan() does, and takeNotice() says so.
+    bool startLayoutCheck(const Layout& saved, int userPage, int64_t nowMs, std::string& error);
+    // Something to say while a command carries on, or empty. Reading it clears it.
+    std::string takeNotice();
+    // A channel was renamed in the app: the layout learned uses the new name. An empty name
+    // (TotalMix's default, not known here) changes nothing.
+    void renameInLayout(Bus bus, const std::string& oldName, const std::string& newName);
+
     // The highest channel number known to exist on a row: the last channel once a name scan
     // has reached it ('exact'), otherwise the number of strips (a stereo strip uses two
     // numbers, so there are at least that many). 0 until a scan has paged through the row.
@@ -150,6 +168,8 @@ private:
     void pageThreeCommand(const Command& c);
     void scanBus(int bus);
     void scanChannel(int bus, int index, int repeats, std::string previous);
+    void scanSubmixes();
+    bool layoutFits(const Layout& l) const;
     void scanSubmix(int index, int repeats, std::string previous);
     void finishSubmixScan();
     std::vector<std::string> currentBank() const;
@@ -202,6 +222,7 @@ private:
     // Per row (0 Inputs, 1 Playbacks, 2 Outputs), learned by paging through it.
     std::set<std::string> rowStrips_[3];  // the strip names
     std::string rowLast_[3];              // the last strip
+    std::string notice_;                  // takeNotice()
     int lastChannel_[3] = {};             // its channel number, once a name scan has reached it
     uint64_t submixesVersion_ = 0;
 
