@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,17 @@ private:
     wxNotebook* book_ = nullptr;
     MixerPanel* mixer_ = nullptr;
     uint64_t noiseShown_ = 0;     // seq_.noiseVersion() last reported
+    // Feedback check: Mixer > Check for Feedback, and while mixing from the faders page 1 shows.
+    void checkFeedback();
+    bool editFeedbackPairs();  // false if cancelled
+    void warnFeedbackLoops();
+    std::vector<rme::feedback::FxPair> feedbackPairs() const;
+    rme::feedback::LiveLevels liveLevels_;
+    rme::feedback::Levels levels_;        // (submix, Inputs strip) -> dB, as last seen
+    int64_t levelsChangedAt_ = 0;         // page 1 sent something that can change them
+    std::set<std::string> warnedLoops_;   // rme::feedback::loopKey of loops already warned about
+    uint64_t feedbackShown_ = 0;          // seq_.feedbackVersion() last reported
+    bool pairsHintGiven_ = false;
     uint64_t submixesShown_ = 0;  // seq_.submixesVersion() last given to mixer_
     PagePanel* pages_[3] = {};  // pages 2, 3, 4
     PagePanel* controlRoom_ = nullptr;  // tab 5, part of OSC page 1

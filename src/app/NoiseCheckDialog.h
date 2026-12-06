@@ -22,7 +22,7 @@ private:
 
 class NoiseReportDialog : public wxDialog {
 public:
-    NoiseReportDialog(wxWindow* parent, const wxString& report);
+    NoiseReportDialog(wxWindow* parent, const wxString& report, const wxString& title = "Noise Check Report");
 
 private:
     wxTextCtrl* text_ = nullptr;

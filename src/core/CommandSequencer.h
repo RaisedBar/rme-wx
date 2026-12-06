@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "FeedbackCheck.h"
 #include "Osc.h"
 #include "VoiceCommand.h"
 
@@ -97,6 +98,18 @@ public:
         std::string name;
     };
     const std::vector<Submix>& submixes() const { return submixes_; }
+
+    // Selects each of 'sends' in turn and reads the Inputs row's faders, one bank at a time, for
+    // the feedback check. Only submixes learned by a submix scan are selected (others are
+    // skipped), and only the row and bank buttons move the view; submix, row, bank and page are
+    // put back. Nothing in the mix is changed.
+    bool startFeedbackScan(const std::vector<Submix>& sends, int userPage, int64_t nowMs, std::string& error);
+    // The levels the last feedback scan read: (submix, Inputs strip) -> dB.
+    const feedback::Levels& feedbackLevels() const { return fbLevels_; }
+    // The sends the last feedback scan could not select (not among the submixes learned).
+    const std::vector<std::string>& feedbackSkipped() const { return fbSkipped_; }
+    // Counts up each time a feedback scan finishes.
+    uint64_t feedbackVersion() const { return fbVersion_; }
     // Counts up each time submixes() changes.
     uint64_t submixesVersion() const { return submixesVersion_; }
 
@@ -173,7 +186,13 @@ private:
     void scanSubmix(int index, int repeats, std::string previous);
     void finishSubmixScan();
     std::vector<std::string> currentBank() const;
-    bool bankChangedSince(uint64_t mark) const;
+    // The bank shown before pressing a bank button, to tell whether it moved.
+    struct BankMark {
+        uint64_t seq = 0;
+        std::vector<std::string> names;
+    };
+    BankMark bankMark() const;
+    bool bankChangedSince(const BankMark& mark) const;
     void refreshBank(std::function<void(const std::vector<std::string>&)> then);
     bool startScan(int userPage, std::string& error);
     void recordOriginal(std::function<void()> then);
@@ -225,6 +244,17 @@ private:
     std::string notice_;                  // takeNotice()
     int lastChannel_[3] = {};             // its channel number, once a name scan has reached it
     uint64_t submixesVersion_ = 0;
+
+    // Feedback scan.
+    void fbSubmix(size_t i);
+    void fbFirstBank(size_t i, int presses);
+    void fbBank(size_t i, int presses);
+    void recordFeedback(size_t i);
+    void finishFeedbackScan();
+    std::vector<Submix> fbSends_;
+    std::vector<std::string> fbSkipped_;
+    feedback::Levels fbScanned_, fbLevels_;
+    uint64_t fbVersion_ = 0;
 
     // Noise scan.
     int64_t noiseListenMs_ = 2000;

@@ -25,6 +25,9 @@
 //     <Row row="0" last="AN 8"><Strip name="AN 1"/>...</Row>   <!-- 0 Inputs, 1 Playbacks, 2 Outputs -->
 //     <Submix index="0" name="AN 1/2"/>...
 //   </Layout>
+//   <FeedbackPairs confirmed="1">                <!-- Mixer > Feedback Pairs -->
+//     <Pair send="Sea Legs" return="Sea Legs"/>...
+//   </FeedbackPairs>
 // </TotalMixAccess>
 
 namespace {
@@ -146,6 +149,15 @@ bool SettingsStore::load(Settings& out, wxString& error) {
         }
         if (ok) s.layout = std::move(l);  // checked again, against TotalMix FX, before use
     }
+    if (wxXmlNode* fb = findChild(root, "FeedbackPairs")) {
+        s.feedbackPairsConfirmed = fb->GetAttribute("confirmed") == "1";
+        for (wxXmlNode* n = fb->GetChildren(); n; n = n->GetNext())
+            if (n->GetType() == wxXML_ELEMENT_NODE && n->GetName() == "Pair") {
+                const std::string send = n->GetAttribute("send").utf8_string();
+                const std::string ret = n->GetAttribute("return").utf8_string();
+                if (!send.empty() && !ret.empty()) s.feedbackPairs.emplace_back(send, ret);
+            }
+    }
     out = s;
     return true;
 }
@@ -206,6 +218,17 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
             wxXmlNode* sub = addElement(lay, "Submix");
             sub->AddAttribute("index", wxString::Format("%d", index));
             sub->AddAttribute("name", wxString::FromUTF8(name));
+        }
+    }
+    if (in.feedbackPairsConfirmed || !in.feedbackPairs.empty()) {
+        addComment(root, " Mixer > Feedback Pairs: each external effect's send submix and its return on the Inputs row. "
+                         "The app warns when a return is sent back into its own send, or round a chain of effects. ");
+        wxXmlNode* fb = addElement(root, "FeedbackPairs");
+        fb->AddAttribute("confirmed", in.feedbackPairsConfirmed ? "1" : "0");
+        for (const auto& [send, ret] : in.feedbackPairs) {
+            wxXmlNode* pair = addElement(fb, "Pair");
+            pair->AddAttribute("send", wxString::FromUTF8(send));
+            pair->AddAttribute("return", wxString::FromUTF8(ret));
         }
     }
 

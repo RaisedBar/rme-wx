@@ -464,7 +464,7 @@ void CommandSequencer::pageRow(int bus, std::function<void()> then) {
 }
 
 void CommandSequencer::firstBank(int bus, int presses, std::function<void()> then) {
-    const uint64_t mark = seq_;
+    const BankMark mark = bankMark();
     sendFloat("/1/bank-", 1.0f);
     expect("/1/trackname1", kSubmixReplyMs, "", true);
     wait(kSettleMs);
@@ -479,7 +479,7 @@ void CommandSequencer::firstBank(int bus, int presses, std::function<void()> the
 }
 
 void CommandSequencer::nextBank(int bus, int presses, std::function<void()> then) {
-    const uint64_t mark = seq_;
+    const BankMark mark = bankMark();
     sendFloat("/1/bank+", 1.0f);
     expect("/1/trackname1", kSubmixReplyMs, "", true);
     wait(kSettleMs);
@@ -676,10 +676,15 @@ std::vector<std::string> CommandSequencer::currentBank() const {
     return out;
 }
 
-bool CommandSequencer::bankChangedSince(uint64_t mark) const {
-    for (int k = 1; k <= kMaxBankSize; ++k)
-        if (received("/1/trackname" + std::to_string(k), mark)) return true;
-    return false;
+CommandSequencer::BankMark CommandSequencer::bankMark() const { return {seq_, currentBank()}; }
+
+bool CommandSequencer::bankChangedSince(const BankMark& mark) const {
+    // TotalMix FX sends the whole page again when a bank button is pressed at the end of a row,
+    // names and all, so only different names mean that the bank moved.
+    bool arrived = false;
+    for (int k = 1; k <= kMaxBankSize && !arrived; ++k)
+        arrived = received("/1/trackname" + std::to_string(k), mark.seq) != nullptr;
+    return arrived && currentBank() != mark.names;
 }
 
 void CommandSequencer::refreshBank(std::function<void(const std::vector<std::string>&)> then) {
@@ -706,7 +711,7 @@ void CommandSequencer::moveBankBack(int steps, std::function<void()> then) {
         then();
         return;
     }
-    const uint64_t mark = seq_;
+    const BankMark mark = bankMark();
     sendFloat(at == bank.end() ? "/1/bank-" : "/1/track+", 1.0f);
     expect("/1/trackname1", kSubmixReplyMs, "", true);
     wait(kSettleMs);
@@ -813,6 +818,114 @@ void CommandSequencer::completeSubmixScan(bool restored) {
     restorePage(1);
 }
 
+// ---- Feedback scan -------------------------------------------------------------------------
+//
+// Page 1 on the Inputs row shows each input's fader in the selected submix. The scan selects each
+// effect send submix and reads every bank of the Inputs row. /setSubmix gets only numbers from
+// the submix scan (a number past the outputs can crash TotalMix FX); banks move with TotalMix's
+// own buttons, which stop at the ends of the row.
+
+bool CommandSequencer::startFeedbackScan(const std::vector<Submix>& sends, int userPage, int64_t /*nowMs*/,
+                                         std::string& error) {
+    if (active_) {
+        error = "Still working on the last command";
+        return false;
+    }
+    fbSends_.clear();
+    fbSkipped_.clear();
+    for (const Submix& s : sends) {
+        const bool known = std::any_of(submixes_.begin(), submixes_.end(),
+                                       [&](const Submix& k) { return k.index == s.index && k.name == s.name; });
+        if (known)
+            fbSends_.push_back(s);
+        else
+            fbSkipped_.push_back(s.name);
+    }
+    if (fbSends_.empty()) {
+        error = "None of the effect sends is among the submixes TotalMix FX has. Choose Mixer > Learn Submix Names, "
+                "then check the pairs in Mixer > Feedback Pairs.";
+        return false;
+    }
+    if (!startScan(userPage, error)) return false;
+    fbScanned_.clear();
+    recordOriginal([this]() {
+        sendFloat("/1/busInput", 1.0f);
+        wait(kStepMs);
+        refreshBank([this](const std::vector<std::string>& names) {
+            if (names.empty()) {
+                restoreRowAndBank([this]() { fail("TotalMix FX sent no input names"); });
+                return;
+            }
+            fbSubmix(0);
+        });
+    });
+    return true;
+}
+
+void CommandSequencer::fbSubmix(size_t i) {
+    if (i >= fbSends_.size()) {
+        finishFeedbackScan();
+        return;
+    }
+    // TotalMix FX sends the faders of the bank for the submix selected (nothing if it is shown).
+    sendFloat(kSetSubmix, static_cast<float>(fbSends_[i].index));
+    expect("/1/labelSubmix", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, i]() { fbFirstBank(i, 0); });
+}
+
+void CommandSequencer::fbFirstBank(size_t i, int presses) {
+    const BankMark mark = bankMark();
+    sendFloat("/1/bank-", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, i, presses, mark]() {
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses)
+            fbFirstBank(i, presses + 1);
+        else
+            fbBank(i, 0);  // at the start of the row
+    });
+}
+
+void CommandSequencer::fbBank(size_t i, int presses) {
+    recordFeedback(i);
+    const BankMark mark = bankMark();
+    sendFloat("/1/bank+", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, i, presses, mark]() {
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses)
+            fbBank(i, presses + 1);
+        else
+            fbSubmix(i + 1);
+    });
+}
+
+void CommandSequencer::recordFeedback(size_t i) {
+    const auto bank = currentBank();
+    for (size_t k = 0; k < bank.size(); ++k) {
+        if (bank[k].empty()) continue;
+        const Rx* v = received("/1/volume" + std::to_string(k + 1));
+        if (!v || !v->hasNumber) continue;
+        fbScanned_[{fbSends_[i].name, bank[k]}] = scale::faderToDb(v->number);
+    }
+}
+
+void CommandSequencer::finishFeedbackScan() {
+    fbLevels_ = fbScanned_;
+    ++fbVersion_;
+    result_ = "Feedback check finished, " + std::to_string(fbSends_.size()) +
+              (fbSends_.size() == 1 ? " send checked" : " sends checked");
+    // Put the submix back if it is known; the row, bank and page follow.
+    for (const Submix& s : submixes_)
+        if (s.name == originalSubmix_) {
+            sendFloat(kSetSubmix, static_cast<float>(s.index));
+            wait(kSettleMs);
+            break;
+        }
+    restoreRowAndBank([this]() { restorePage(1); });
+}
+
 // ---- Noise scan ----------------------------------------------------------------------------
 //
 // Page 1 sends the level meters of the bank shown, so the scan shows each bank of each row in
@@ -849,7 +962,7 @@ void CommandSequencer::noiseRow(int bus) {
 }
 
 void CommandSequencer::noiseFirstBank(int bus, int presses) {
-    const uint64_t mark = seq_;
+    const BankMark mark = bankMark();
     sendFloat("/1/bank-", 1.0f);
     expect("/1/trackname1", kSubmixReplyMs, "", true);
     wait(kSettleMs);
@@ -871,7 +984,7 @@ void CommandSequencer::noiseBank(int bus, int presses) {
     run([this, bus, presses]() {
         noiseListening_ = false;
         recordNoise(bus);
-        const uint64_t mark = seq_;
+        const BankMark mark = bankMark();
         sendFloat("/1/bank+", 1.0f);
         expect("/1/trackname1", kSubmixReplyMs, "", true);
         wait(kSettleMs);

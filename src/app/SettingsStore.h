@@ -55,6 +55,11 @@ struct Settings {
         bool empty() const { return submixes.empty(); }
     } layout;
 
+    // Mixer > Feedback Pairs: each external effect's send submix and its return on the Inputs row
+    // (UTF-8 names). 'feedbackPairsConfirmed': the user has confirmed the list, even if empty.
+    std::vector<std::pair<std::string, std::string>> feedbackPairs;
+    bool feedbackPairsConfirmed = false;
+
     bool sameConnection(const Settings& o) const {
         return host == o.host && sendPort == o.sendPort && receivePort == o.receivePort;
     }
