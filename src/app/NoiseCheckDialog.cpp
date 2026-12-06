@@ -51,8 +51,8 @@ NoiseCheckDialog::NoiseCheckDialog(wxWindow* parent, int thresholdDb, int listen
     threshold_->SetFocus();
 }
 
-NoiseReportDialog::NoiseReportDialog(wxWindow* parent, const wxString& report)
-    : wxDialog(parent, wxID_ANY, "Noise Check Report", wxDefaultPosition, wxDefaultSize,
+NoiseReportDialog::NoiseReportDialog(wxWindow* parent, const wxString& report, const wxString& title)
+    : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize,
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER) {
     auto* label = new wxStaticText(this, wxID_ANY, "&Report:");
     text_ = new wxTextCtrl(this, wxID_ANY, report, wxDefaultPosition, FromDIP(wxSize(560, 360)),

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "CommandSequencer.h"
+#include "FeedbackCheck.h"
 #include "Link.h"
 #include "Osc.h"
 #include "Params.h"
@@ -430,6 +431,8 @@ struct FakeTotalMix {
     bool crashed = false;  // a /setSubmix (seen on TotalMix FX) or /setBankStart value past the end
     // Level meter display strings per row and channel; a channel not listed sends no meter.
     std::map<int, std::string> meter[3];
+    // Inputs faders on page 1, per submix: (submix, input channel) -> fader position 0..1.
+    std::map<std::pair<int, int>, float> mix;
     std::vector<OscMessage> outbox;
     std::vector<std::string> log;
 
@@ -452,7 +455,10 @@ struct FakeTotalMix {
         if (s.empty()) return;
         const int maxPos = std::max(0, static_cast<int>(s.size()) - 8);
         const int pos = std::min(stripPos(), maxPos), to = std::clamp(pos + delta, 0, maxPos);
-        if (s[to] == bankStart) return;
+        if (s[to] == bankStart) {
+            if (page == 1) sendPage(1);  // like TotalMix FX: the same page again, names and all
+            return;
+        }
         bankStart = s[to];
         offset = 0;
         if (page == 1) sendPage(1);
@@ -482,16 +488,30 @@ struct FakeTotalMix {
                 const int i = stripPos() + k;
                 sayText("/1/trackname" + std::to_string(k + 1), i < static_cast<int>(s.size()) ? names[bus][s[i]] : "");
             }
+            sendFaders();
         } else if (p == 2) {
+            // The bank start is shared by the rows, so it can be past the end of a shorter row.
             const int c = channel();
-            sayText("/2/trackname", names[bus][c]);
-            say("/2/volume", volume[bus][c]);
-            say("/2/pan", pan[bus][c]);
-            say("/2/mute", mute[bus][c]);
+            const bool ok = c >= 0 && c < static_cast<int>(names[bus].size()) && c < 16;
+            sayText("/2/trackname", ok ? names[bus][c] : "");
+            say("/2/volume", ok ? volume[bus][c] : 0.0f);
+            say("/2/pan", ok ? pan[bus][c] : 0.0f);
+            say("/2/mute", ok ? mute[bus][c] : 0.0f);
             say("/2/levelLeft", 0.1f);
         } else if (p == 3) {
             say("/3/reverbEnable", reverb);
             say("/3/echoEnable", echo);
+        }
+    }
+    // Page 1's faders for the bank shown: on the Inputs row, each input's level in the submix.
+    void sendFaders() {
+        if (bus != 0) return;
+        const auto s = strips();
+        for (int k = 0; k < 8; ++k) {
+            const int i = stripPos() + k;
+            if (i >= static_cast<int>(s.size())) break;
+            const auto it = mix.find({submix, s[i]});
+            say("/1/volume" + std::to_string(k + 1), it == mix.end() ? 0.0f : it->second);
         }
     }
     // Page 1's level meters for the bank shown, as TotalMix FX sends them many times a second.
@@ -543,6 +563,7 @@ struct FakeTotalMix {
             if (i >= 0 && i < static_cast<int>(submixNames.size()) && !submixNames[i].empty() && i != submix) {
                 submix = i;
                 if (page == 1 || page == 2) sayText("/" + std::to_string(page) + "/labelSubmix", submixNames[i]);
+                if (page == 1) sendFaders();
             }
         } else if (a == "/setOffsetInBank") {
             offset = static_cast<int>(v);
@@ -935,6 +956,131 @@ static void testSequencer() {
     }
 }
 
+static void testFeedback() {
+    using namespace rme::feedback;
+    CHECK(sameName("Sea Legs", " sea legs "));
+    CHECK(sameName("Long Name 1", "Long Name 12"));  // a submix label is cut to 11 characters
+    CHECK(!sameName("Main", "Main 2"));
+    CHECK(!sameName("", "Main"));
+
+    // Same name on both rows; a name that matches two inputs is left out.
+    const auto suggested = suggestPairs({"Main", "Sea Legs", "Cosmic", "Echo"}, {"AN 1", "Sea Legs", "Cosmic", "Echo", "ECHO"});
+    CHECK(suggested.size() == 2);
+    CHECK(suggested.size() == 2 && suggested[0] == (FxPair{"Sea Legs", "Sea Legs"}) &&
+          suggested[1] == (FxPair{"Cosmic", "Cosmic"}));
+    // TotalMix FX's default names are on both rows without being effects.
+    CHECK(defaultName("AN 3") && defaultName("ADAT 13/14") && defaultName("MA 37/38") && defaultName("ma 1"));
+    CHECK(!defaultName("K2600") && !defaultName("Sea Legs") && !defaultName("AN 3/") && !defaultName("AN") &&
+          !defaultName("3 AN") && !defaultName("Synth 1 B"));
+    const auto noDefaults = suggestPairs({"MA 37/38", "ADAT 9", "K2600"}, {"MA 37/38", "ADAT 9", "K2600"});
+    CHECK(noDefaults.size() == 1 && noDefaults[0] == (FxPair{"K2600", "K2600"}));
+
+    const std::vector<FxPair> pairs = {{"Sea Legs", "Sea Legs"}, {"Cosmic", "Cosmic"}};
+    Levels levels;
+    levels[{"Sea Legs", "Sea Legs"}] = 6.0;   // the Sea Legs return into its own send
+    levels[{"Sea Legs", "Cosmic"}] = 2.5;     // Cosmic into Sea Legs ...
+    levels[{"Cosmic", "Sea Legs"}] = 0.0;     // ... and Sea Legs into Cosmic
+    levels[{"Cosmic", "Cosmic"}] = scale::kFaderMinDb;  // down: no loop
+    levels[{"Main", "Sea Legs"}] = 0.0;       // not an effect send
+    const auto loops = findLoops(pairs, levels);
+    CHECK(loops.size() == 2);
+    if (loops.size() == 2) {
+        CHECK(describe(loops[0], pairs) ==
+              "Feedback loop: the Sea Legs return is at +6.0 dB in its own send, the Sea Legs submix.");
+        CHECK(describe(loops[1], pairs) ==
+              "Feedback loop through 2 effects: the Sea Legs return is at +0.0 dB in the Cosmic submix, and the Cosmic "
+              "return is at +2.5 dB in the Sea Legs submix.");
+        CHECK(loopKey(loops[0], pairs) != loopKey(loops[1], pairs));
+    }
+    CHECK(summary(pairs, levels) == "2 feedback loops found");
+    levels[{"Sea Legs", "Sea Legs"}] = scale::kFaderMinDb;
+    levels[{"Cosmic", "Sea Legs"}] = scale::kFaderMinDb;
+    CHECK(findLoops(pairs, levels).empty());
+    CHECK(summary(pairs, levels) == "No feedback loops found");
+    const std::string rep = report(pairs, levels, {"Reverb"});
+    CHECK(rep.find("No feedback loops found.\n") == 0);
+    CHECK(rep.find("Sea Legs submix, Sea Legs return\nCosmic submix, Cosmic return\n") != std::string::npos);
+    CHECK(rep.find("Not checked, because TotalMix FX has no submix of that name now:\nReverb\n") != std::string::npos);
+    CHECK(rep.find("Returns sent to these submixes:\nThe Cosmic return is at +2.5 dB in the Sea Legs submix\n") !=
+          std::string::npos);
+
+    // Levels seen on page 1: only on the Inputs row, once the submix is known.
+    LiveLevels live;
+    auto text = [](const char* a, const char* t) {
+        OscMessage m(a);
+        m.args.push_back(OscArg::makeString(t));
+        return m;
+    };
+    live.onReceive(OscMessage::withFloat("/1/busInput", 1.0f));
+    live.onReceive(text("/1/trackname1", "Sea Legs"));
+    live.onReceive(OscMessage::withFloat("/1/volume1", static_cast<float>(scale::dbToFader(6.0))));
+    Levels seen;
+    CHECK(!live.commit(seen));  // no submix yet
+    live.onReceive(text("/1/labelSubmix", "Sea Legs"));
+    CHECK(live.takeChanged() && !live.takeChanged());
+    CHECK(live.commit(seen) && seen.count({"Sea Legs", "Sea Legs"}) == 1 && near(seen[{"Sea Legs", "Sea Legs"}], 6.0, 0.1));
+    CHECK(!live.commit(seen));  // nothing new
+    live.onReceive(OscMessage::withFloat("/1/busPlayback", 1.0f));
+    live.onReceive(OscMessage::withFloat("/1/volume1", 0.0f));
+    CHECK(!live.commit(seen));  // the Playbacks row is not the returns
+
+    {  // The scan: each send submix, every bank of the Inputs row; everything put back.
+        SeqHarness h;
+        h.tm.names[0] = {"AN 1/2", "", "AN 3", "AN 4", "AN 5", "AN 6", "AN 7", "AN 8", "ADAT 1", "Sea Legs", "Cosmic"};
+        h.tm.names[1] = {"PB 1", "PB 2"};
+        h.tm.names[2] = {"Main", "", "Phones", "Sea Legs", "Cosmic"};
+        h.tm.submixNames = h.tm.names[2];
+        std::string err;
+        CHECK(h.seq.startSubmixScan(1, h.now, err));
+        auto f = h.run(120000);
+        CHECK(f && f->ok && !h.tm.crashed);
+        h.tm.mix[{3, 9}] = static_cast<float>(scale::dbToFader(6.0));    // Sea Legs into the Sea Legs send
+        h.tm.mix[{3, 10}] = static_cast<float>(scale::dbToFader(-3.0));  // Cosmic into Sea Legs
+        h.tm.mix[{4, 2}] = static_cast<float>(scale::dbToFader(0.0));    // AN 3 into Cosmic: not a return
+        h.tm.bus = 1;
+        h.tm.submix = 2;  // Phones
+        h.tm.page = 2;
+        h.tm.log.clear();
+        std::vector<voice::CommandSequencer::Submix> sends;
+        for (const auto& s : h.seq.submixes())
+            if (s.name == "Sea Legs" || s.name == "Cosmic") sends.push_back(s);
+        sends.push_back({7, "Reverb"});  // not a submix TotalMix FX has: never selected
+        CHECK(sends.size() == 3);
+        CHECK(h.seq.startFeedbackScan(sends, 2, h.now, err));
+        f = h.run(120000);
+        CHECK(f && f->ok && f->text == "Feedback check finished, 2 sends checked");
+        CHECK(!h.tm.crashed);
+        CHECK(h.seq.feedbackVersion() == 1);
+        CHECK(h.seq.feedbackSkipped() == std::vector<std::string>{"Reverb"});
+        const auto& lv = h.seq.feedbackLevels();
+        auto at = [&](const char* s, const char* r) {
+            const auto it = lv.find({s, r});
+            return it == lv.end() ? -999.0 : it->second;
+        };
+        CHECK(near(at("Sea Legs", "Sea Legs"), 6.0, 0.1));
+        CHECK(near(at("Sea Legs", "Cosmic"), -3.0, 0.1));
+        CHECK(near(at("Cosmic", "AN 3"), 0.0, 0.1));
+        CHECK(at("Cosmic", "Sea Legs") <= scale::kFaderMinDb);  // read, and down
+        CHECK(h.tm.submix == 2 && h.tm.bus == 1 && h.tm.page == 2);  // submix, row and page put back
+        bool changes = false, badSubmix = false;
+        for (const auto& l : h.tm.log) {
+            changes = changes || l.find("/volume") != std::string::npos || l.rfind("/setBankStart", 0) == 0;
+            badSubmix = badSubmix || l.rfind("/setSubmix 7", 0) == 0;
+        }
+        CHECK(!changes && !badSubmix);
+        // Two sends, two banks each: a few presses to reach each end, not the safety limit.
+        int presses = 0;
+        for (const auto& l : h.tm.log) presses += l.rfind("/1/bank", 0) == 0 ? 1 : 0;
+        CHECK(presses > 0 && presses <= 12);
+        const auto found = findLoops(pairs, lv);
+        CHECK(found.size() == 1 && describe(found[0], pairs) ==
+                                       "Feedback loop: the Sea Legs return is at +6.0 dB in its own send, the Sea Legs submix.");
+        // Nothing to select: refused before anything is sent.
+        CHECK(!h.seq.startFeedbackScan({{7, "Reverb"}}, 2, h.now, err));
+        CHECK(err.find("Mixer > Learn Submix Names") != std::string::npos);
+    }
+}
+
 static void testRenameLearned() {
     voice::CommandSequencer seq([](const OscMessage&) {});
     seq.setLearnedNames({{voice::Bus::Playback, 71, "MA 41/42"}, {voice::Bus::Input, 5, "Voyager"}});
@@ -1025,6 +1171,7 @@ int main() {
     testLink();
     testVoiceParse();
     testSequencer();
+    testFeedback();
     testWorkspace();
     testRenameLearned();
     testUdpLoopback();

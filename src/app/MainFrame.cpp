@@ -16,6 +16,7 @@
 #include "Accessibility.h"
 #include "ContextHelp.h"
 #include "MixerPanel.h"
+#include "FeedbackPairsDialog.h"
 #include "NoiseCheckDialog.h"
 #include "OscSettingsDialog.h"
 #include "PagePanel.h"
@@ -82,6 +83,8 @@ enum {
     ID_SpeakLevels,
     ID_LearnSubmixes,
     ID_CheckNoise,
+    ID_CheckFeedback,
+    ID_FeedbackPairs,
     ID_RenameChannel,
     ID_GoSubmix,
     ID_Strip1,
@@ -100,6 +103,7 @@ enum {
 constexpr int64_t kVoiceQuietMs = 1000;  // after a voice command, while TotalMix re-sends the page
 const char* kAppTitle = "TotalMix Access";
 constexpr int64_t kQuietMs = 1500;
+constexpr int64_t kLevelsSettleMs = 400;  // page 1's faders unchanged this long: check for feedback
 // Notebook tabs. The first four are TotalMix FX's OSC pages 1 to 4; Control Room and Global
 // are parts of OSC page 1 with tabs of their own.
 constexpr int kTabCount = 6;
@@ -293,6 +297,8 @@ void MainFrame::buildMenu() {
     mix->Append(ID_SpeakLevels, "Speak &Levels\tCtrl+Shift+L");
     mix->Append(ID_LearnSubmixes, "Learn &Submix Names");
     mix->Append(ID_CheckNoise, "Check for Nois&e...");
+    mix->Append(ID_CheckFeedback, "Check for &Feedback");
+    mix->Append(ID_FeedbackPairs, "Feedback P&airs...");
     mix->AppendSeparator();
     mix->Append(ID_RenameChannel, "Rena&me Channel...	F2");
 
@@ -363,6 +369,8 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { speakLevels(); }, ID_SpeakLevels);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnSubmixNames(); }, ID_LearnSubmixes);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkNoise(); }, ID_CheckNoise);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkFeedback(); }, ID_CheckFeedback);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { editFeedbackPairs(); }, ID_FeedbackPairs);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { renameChannel(); }, ID_RenameChannel);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         // Tell the Mixer where the focus goes before showing it, so it moves only once.
@@ -566,6 +574,8 @@ void MainFrame::dispatch(const rme::OscMessage& m) {
     const bool level = m.address.find("/level") != std::string::npos;
     if (settings_.logIncoming && (!level || settings_.logLevels)) appendLog("< " + wxString::FromUTF8(rme::toString(m)));
     seq_.onReceive(m);
+    liveLevels_.onReceive(m);
+    if (liveLevels_.takeChanged()) levelsChangedAt_ = nowMs();
 
     std::string base;
     const bool isVal = rme::splitValSuffix(m.address, base);
@@ -628,6 +638,21 @@ void MainFrame::onTimer(wxTimerEvent&) {
                 NoiseReportDialog dlg(this, report);
                 dlg.ShowModal();
             });
+        } else if (done->ok && seq_.feedbackVersion() != feedbackShown_) {
+            feedbackShown_ = seq_.feedbackVersion();
+            for (const auto& [key, db] : seq_.feedbackLevels()) levels_[key] = db;
+            const auto pairs = feedbackPairs();
+            announceStatus("Feedback check finished. " + wxString::FromUTF8(rme::feedback::summary(pairs, levels_)),
+                           !rme::feedback::findLoops(pairs, levels_).empty());
+            warnedLoops_.clear();  // the report says it all; warn again only about new loops
+            for (const auto& l : rme::feedback::findLoops(pairs, levels_))
+                warnedLoops_.insert(rme::feedback::loopKey(l, pairs));
+            const wxString report =
+                wxString::FromUTF8(rme::feedback::report(pairs, levels_, seq_.feedbackSkipped()));
+            CallAfter([this, report]() {
+                NoiseReportDialog dlg(this, report, "Feedback Check Report");
+                dlg.ShowModal();
+            });
         } else {
             announceStatus(wxString::FromUTF8(done->text), !done->ok);
         }
@@ -642,6 +667,27 @@ void MainFrame::onTimer(wxTimerEvent&) {
         for (const auto& s : seq_.submixes()) list.emplace_back(s.index, wxString::FromUTF8(s.name));
         mixer_->setSubmixes(list);
         saveLayout();
+        // Once: say that effects may have been found, until the user has confirmed the pairs.
+        if (!settings_.feedbackPairsConfirmed && !pairsHintGiven_) {
+            std::vector<std::string> names;
+            for (const auto& s : seq_.submixes()) names.push_back(s.name);
+            const auto l = seq_.layout();
+            const auto found = rme::feedback::suggestPairs(names, l.rowStrips[0]);
+            if (!found.empty()) {
+                pairsHintGiven_ = true;
+                announceStatus(wxString::Format("%d submixes have an input of the same name, such as %s: perhaps "
+                                                "external effects. To be warned of feedback loops, confirm them in "
+                                                "Mixer > Feedback Pairs.",
+                                                static_cast<int>(found.size()), wxString::FromUTF8(found.front().send)),
+                               false);
+            }
+        }
+    }
+    // While mixing: check the faders page 1 shows once they have settled (a bank or submix change
+    // sends names and faders one by one), and not while a scan walks through the submixes.
+    if (levelsChangedAt_ > 0 && now - levelsChangedAt_ >= kLevelsSettleMs && !seq_.busy()) {
+        levelsChangedAt_ = 0;
+        if (liveLevels_.commit(levels_)) warnFeedbackLoops();
     }
     if (voice_ && voice_->running() && ++voiceNamesTick_ >= 50) {  // about once a second
         voiceNamesTick_ = 0;
@@ -851,6 +897,83 @@ void MainFrame::checkNoise() {
     announceStatus(wxString::Format("Checking for noise, %d seconds for each bank. Keep everything quiet until the "
                                     "report opens.",
                                     settings_.noiseListenSeconds),
+                   false);
+}
+
+// ---- Feedback check ----------------------------------------------------------------------------
+
+std::vector<rme::feedback::FxPair> MainFrame::feedbackPairs() const {
+    std::vector<rme::feedback::FxPair> out;
+    for (const auto& [send, ret] : settings_.feedbackPairs) out.push_back({send, ret});
+    return out;
+}
+
+void MainFrame::warnFeedbackLoops() {
+    const auto pairs = feedbackPairs();
+    std::set<std::string> now;
+    for (const auto& l : rme::feedback::findLoops(pairs, levels_)) {
+        const std::string key = rme::feedback::loopKey(l, pairs);
+        now.insert(key);
+        if (!warnedLoops_.count(key)) announceStatus("Warning. " + wxString::FromUTF8(rme::feedback::describe(l, pairs)), true);
+    }
+    warnedLoops_ = now;  // a loop that has gone is warned about again if it comes back
+}
+
+bool MainFrame::editFeedbackPairs() {
+    std::vector<std::string> submixes;
+    for (const auto& s : seq_.submixes()) submixes.push_back(s.name);
+    const auto l = seq_.layout();
+    const std::vector<std::string>& inputs = l.rowStrips[0];
+    if (submixes.empty() || inputs.empty()) {
+        wxMessageBox("TotalMix Access does not know the submix and input names yet. Wait until it has learned them "
+                     "after connecting, or choose Mixer > Learn Submix Names, then try again.",
+                     "Feedback Pairs", wxOK | wxICON_INFORMATION, this);
+        return false;
+    }
+    const bool suggested = !settings_.feedbackPairsConfirmed;
+    const auto start = suggested ? rme::feedback::suggestPairs(submixes, inputs) : feedbackPairs();
+    FeedbackPairsDialog dlg(this, start, suggested, submixes, inputs);
+    if (dlg.ShowModal() != wxID_OK) return false;
+    settings_.feedbackPairs.clear();
+    for (const auto& p : dlg.pairs()) settings_.feedbackPairs.emplace_back(p.send, p.ret);
+    settings_.feedbackPairsConfirmed = true;
+    wxString saveErr;
+    if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+    warnFeedbackLoops();
+    return true;
+}
+
+void MainFrame::checkFeedback() {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return;
+    }
+    if (seq_.busy()) {
+        announceStatus("Still working on the last command. Try again when it has finished.", true);
+        return;
+    }
+    if (!settings_.feedbackPairsConfirmed && !editFeedbackPairs()) return;
+    const auto pairs = feedbackPairs();
+    if (pairs.empty()) {
+        announceStatus("No effect pairs to check. Add them in Mixer > Feedback Pairs.", true);
+        return;
+    }
+    // Each send once, with its /setSubmix value; a name TotalMix FX does not have is reported.
+    std::vector<rme::voice::CommandSequencer::Submix> sends;
+    for (const auto& p : pairs) {
+        if (std::any_of(sends.begin(), sends.end(), [&](const auto& s) { return s.name == p.send; })) continue;
+        rme::voice::CommandSequencer::Submix s{-1, p.send};
+        for (const auto& k : seq_.submixes())
+            if (k.name == p.send) s.index = k.index;
+        sends.push_back(s);
+    }
+    std::string err;
+    if (!seq_.startFeedbackScan(sends, currentPage(), nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    announceStatus(wxString::Format("Checking for feedback in %d submixes. Changes are paused until the report opens.",
+                                    static_cast<int>(sends.size())),
                    false);
 }
 
@@ -1258,6 +1381,21 @@ void MainFrame::renameChannel() {
         } else {
             seq_.renameInLayout(bus, name.ToStdString(wxConvUTF8), utf8);
             saveLayout();
+        }
+    }
+    if (!utf8.empty() && bus != rme::voice::Bus::Playback) {  // keep the feedback pairs
+        const std::string old = name.ToStdString(wxConvUTF8);
+        bool changed = false;
+        for (auto& [send, ret] : settings_.feedbackPairs) {
+            std::string& n = bus == rme::voice::Bus::Output ? send : ret;
+            if (n == old) {
+                n = utf8;
+                changed = true;
+            }
+        }
+        if (changed) {
+            wxString saveErr;
+            if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
         }
     }
     updateVoiceNames();

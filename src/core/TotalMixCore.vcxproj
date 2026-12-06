@@ -69,6 +69,7 @@
     <ClCompile Include="VoiceCommand.cpp" />
     <ClCompile Include="CommandSequencer.cpp" />
     <ClCompile Include="Workspace.cpp" />
+    <ClCompile Include="FeedbackCheck.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Osc.h" />
@@ -80,6 +81,7 @@
     <ClInclude Include="VoiceCommand.h" />
     <ClInclude Include="CommandSequencer.h" />
     <ClInclude Include="Workspace.h" />
+    <ClInclude Include="FeedbackCheck.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

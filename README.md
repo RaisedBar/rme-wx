@@ -196,6 +196,23 @@ once Voice > Learn Channel Names has run.
   each channel. It then puts the row, bank and page back, speaks a summary and opens a report: the
   channels above the level, loudest first, then any channel without level data, then every channel
   checked. The report is plain text and can be copied. Changing the page cancels the check.
+- Feedback warnings for external effects. An effect is fed from a submix (its send) and comes back on
+  an input (its return). If the return's fader is up in its own submix, or effects feed each other
+  round a chain (Cosmic into Sea Legs and Sea Legs into Cosmic), the sound feeds back.
+  - Mixer > Feedback Pairs lists the effects: each send submix and its return on the Inputs row. The
+    first time, it suggests every submix that has an input of the same name ("Sea Legs" and "Sea
+    Legs"); remove any that are not effects, add any with different names, and press OK. TotalMix
+    Access also mentions the suggestions once after learning the submix names. Renaming a channel in
+    the app keeps the pairs up to date.
+  - While you mix, whenever the Mixer tab shows the Inputs row, TotalMix Access notes each fader's
+    level in the submix shown, waits until the values settle, and warns about each new loop once, for
+    example "Warning. Feedback loop: the Sea Legs return is at +6.0 dB in its own send, the Sea Legs
+    submix." Loops through two or more effects are found from the levels it has seen in each submix.
+  - Mixer > Check for Feedback selects each send submix in turn and reads every bank of the Inputs
+    row, using only submix numbers it has learned and TotalMix's bank buttons. It changes nothing in
+    the mix, puts the submix, row, bank and page back, speaks a summary and opens a report: the loops,
+    the pairs checked, and every return sent to an effect submix.
+  - It only warns. Pull the fader down yourself.
 - Mixer > Rename Channel (F2) renames the channel of the strip with the focus, or the channel on
   Channel Settings. TotalMix FX ignores names sent over OSC, so the rename goes through a Quick
   Workspace. First save your current setup to a Quick Workspace in TotalMix FX. TotalMix Access then
