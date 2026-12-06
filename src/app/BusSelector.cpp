@@ -1,6 +1,7 @@
 #include "BusSelector.h"
 
 #include "Accessibility.h"
+#include "ContextHelp.h"
 
 namespace {
 int64_t nowMs() { return wxGetLocalTimeMillis().GetValue(); }
@@ -26,6 +27,17 @@ BusSelector::BusSelector(wxWindow* parent, AppContext& ctx, int page) : ctx_(ctx
         ctx_.registry.add(addr_[r], std::move(t));
     }
     radio_[Inputs]->SetValue(true);
+    help::set(sb, "Row", help::groupText(page, "Row"));
+    static const char* const texts[3] = {
+        "The interface's hardware inputs, such as microphones and line inputs. Their faders set how loud each input "
+        "is in the submix shown.",
+        "The audio the computer plays to the interface, for example from a DAW or media player. Their faders set how "
+        "loud each playback is in the submix shown.",
+        "The interface's hardware outputs. Their faders set each output's own level; each output has its own submix."};
+    for (int r = 0; r < 3; ++r)
+        help::set(radio_[r], rowName(r) + " row",
+                  wxString(texts[r]) + "\n\nAlt+Up and Alt+Down change the row on the Mixer tab; Ctrl+Shift+I, P and "
+                                       "O choose a row directly.");
 }
 
 BusSelector::~BusSelector() {

@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "Accessibility.h"
+#include "ContextHelp.h"
 #include "Scale.h"
 
 #ifdef __WXMSW__
@@ -139,6 +140,13 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
     a11y::setName(ctrl_, wxString::FromUTF8(rme::accessibleLabel(def_)));
     if (!def_.help.empty() && def_.kind != Kind::Level) a11y::setDescription(ctrl_, wxString::FromUTF8(def_.help));
     updateReadout();
+    // F1: what the control does, its current value and how to change it.
+    help::set(
+        ctrl_,
+        [this, alive = std::weak_ptr<int>(alive_)]() { return alive.expired() ? wxString() : announcedName(); },
+        [this, alive = std::weak_ptr<int>(alive_)]() {
+            return alive.expired() ? wxString() : help::paramText(def_, displayText(), address_);
+        });
 
     ControlRegistry::Target t;
     t.value = [this](float v) { onValue(v); };

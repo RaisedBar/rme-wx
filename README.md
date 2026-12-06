@@ -20,9 +20,13 @@ MSBuild integration (`vcpkg integrate install`, already done on this machine). F
 folder, in a Command Prompt, run:
 
 ```
-vcpkg install wxwidgets:x64-windows --x-install-root=%CD%\vcpkg_installed
+vcpkg install "wxwidgets[webview]:x64-windows" --x-install-root=%CD%\vcpkg_installed
 vcpkg integrate install
 ```
+
+The `webview` feature is for F1 help, which shows its page in a web view (Microsoft Edge WebView2) so
+screen readers can use browse mode. The build copies `WebView2Loader.dll` next to the exe. Without
+the WebView2 runtime, help appears in a read-only text box instead.
 
 Don't install wxWidgets into vcpkg's shared `installed\` folder. The MSBuild integration applies to
 every project on the computer and links all of the libraries there, so projects that build their own
@@ -83,7 +87,16 @@ Changing tabs sends `/1` to `/4`; the Control Room and Global tabs send `/1`. To
 re-sends the whole page. F5 refreshes the current page.
 
 On every tab, Tab and Shift+Tab stay within the page: Tab from the last control goes back to the
-first. Ctrl+Tab and Ctrl+Shift+Tab change the tab.
+first. Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+Page Down and Ctrl+Page Up) change the tab.
+
+Alt+2 on a Mixer strip opens that channel in Channel Settings, with the focus on its Volume; the
+strip's Settings button does the same. Alt+1 goes back to the control you were on in the Mixer.
+Otherwise the Mixer tab starts on the first channel's Volume.
+
+The screen reader hears the tab's name first when the tab changes, then the channel and the
+control: "Mixer, AN 1, Volume slider" or "Channel Settings, AN 1, Volume slider". JAWS says the
+label of a group box before the control in it, so on the Mixer the tab's name goes into the strip's
+label ("Mixer, AN 1") until the focus leaves the strip.
 
 The Mixer tab looks like TotalMix FX. The row selector and bank navigation are at the top. The channel
 strips run left to right. TotalMix FX's Control Room and Global sections have tabs of their own, so
@@ -152,8 +165,9 @@ once Voice > Learn Channel Names has run.
   - **And a script for the faders.** On Up / Down Arrow, JAWS speaks a slider from what it saw
     last, so it said the value from before the key press. The app moves its sliders silently on
     those keys and announces the new value itself. `TotalMixAccess.jsb` (compiled from
-    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value. Copy both to the same
-    folder. If you already have scripts for TotalMix Access, add the function in
+    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value, and makes JAWSKey+Q
+    say that the TotalMix Access scripts are loaded. Copy both to the same folder. If you already
+    have scripts for TotalMix Access, add the functions in
     `TotalMixAccess.jss` to yours and compile them with the JAWS Script Manager.
   - Faders move in 0.5 dB steps with Up / Down and 3 dB with Page Up / Page Down. Up is louder.
   - Fader, pan, frequency and type values are computed locally with RME's formulas. They are then
@@ -196,7 +210,12 @@ once Voice > Learn Channel Names has run.
 - Connection problems and results go to the status bar and the OSC log, and are also spoken. These
   include: port in use, no reply from TotalMix FX (with the cause and what to do; see below), receiving
   data, and data stopping.
-- Ctrl+K checks the connection. Every function is reachable from the keyboard; F1 lists the shortcuts.
+- Ctrl+K checks the connection. Every function is reachable from the keyboard; Shift+F1 lists the
+  shortcuts.
+- F1 gives help on the control with the focus: what it does in TotalMix FX, its current value, how to
+  change it from the keyboard and its OSC address, then the group and the tab it is on. The help is a
+  web page, so a screen reader's browse mode, headings and lists work in it. Escape closes it, and
+  Shift+F1 moves on to the shortcut list. Without the WebView2 runtime it is a read-only text box.
 
 ### When TotalMix FX does not answer
 

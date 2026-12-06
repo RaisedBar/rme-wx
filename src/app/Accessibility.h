@@ -24,6 +24,13 @@ void setValueSource(wxWindow* w, std::function<wxString()> source);
 // screen reader's own focus speech then says it, in order; a separate announcement made at the
 // same time is cut off by the focus speech. Returns false where this is not supported.
 bool prefixNextFocus(const wxString& prefix, int ms = 1500);
+// Windows: call once the focus has moved, with the window that had it before. JAWS says the label
+// of a group box the focus goes into before the control's name (only of the box the control is
+// directly in), so the prefix goes into that label until it runs out ("Mixer, AN 1").
+void prefixGroupEntered(wxWindow* before);
+// Sets a group box's label without disturbing a prefix it carries at the moment, and only if it
+// changes: changing a label makes screen readers hear of a name change.
+void setGroupLabel(wxWindow* group, const wxString& label);
 // What a screen reader would say for a control on focus: its name, type and value or state,
 // e.g. "Volume slider -6.0 dB", "Mono check box not checked". Used to announce a control together
 // with something the screen reader does not say itself, such as the tab it is on.

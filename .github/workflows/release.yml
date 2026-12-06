@@ -42,7 +42,7 @@ jobs:
           restore-keys: vcpkg-windows-static-
 
       - name: Install wxWidgets
-        run: '& "$env:VCPKG_ROOT\vcpkg.exe" install wxwidgets:x64-windows-static'
+        run: '& "$env:VCPKG_ROOT\vcpkg.exe" install "wxwidgets[webview]:x64-windows-static"'
 
       - name: Configure
         run: >
@@ -92,7 +92,7 @@ jobs:
       - name: Install wxWidgets (arm64 and x86_64)
         run: |
           brew install autoconf automake libtool nasm || true
-          "$VCPKG_ROOT/vcpkg" install wxwidgets:arm64-osx wxwidgets:x64-osx
+          "$VCPKG_ROOT/vcpkg" install "wxwidgets[webview]:arm64-osx" "wxwidgets[webview]:x64-osx"
 
       - name: Build arm64 and x86_64
         run: |

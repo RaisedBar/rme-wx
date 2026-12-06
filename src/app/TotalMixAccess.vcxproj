@@ -79,6 +79,8 @@
     <ClCompile Include="PagePanel.cpp" />
     <ClCompile Include="BusSelector.cpp" />
     <ClCompile Include="ParamControls.cpp" />
+    <ClCompile Include="ContextHelp.cpp" />
+    <ClCompile Include="HelpTexts.cpp" />
     <ClCompile Include="OscSettingsDialog.cpp" />
     <ClCompile Include="SettingsStore.cpp" />
     <ClCompile Include="ChangeAnnouncer.cpp" />
@@ -96,6 +98,7 @@
     <ClInclude Include="PagePanel.h" />
     <ClInclude Include="BusSelector.h" />
     <ClInclude Include="ParamControls.h" />
+    <ClInclude Include="ContextHelp.h" />
     <ClInclude Include="OscSettingsDialog.h" />
     <ClInclude Include="SettingsStore.h" />
     <ClInclude Include="ChangeAnnouncer.h" />
@@ -114,5 +117,14 @@
       <Project>{7A3E5C10-2B4D-4E6F-9A81-3C5D7E9F1A01}</Project>
     </ProjectReference>
   </ItemGroup>
+  <!-- wxWebView's Edge backend (F1 help) loads WebView2Loader.dll at run time, so vcpkg does not copy it.
+       _ZVcpkgCurrentInstalledDir is vcpkg's resolved installed\<triplet> directory. -->
+  <Target Name="CopyWebView2Loader" AfterTargets="Build">
+    <PropertyGroup>
+      <WebView2LoaderDir Condition="'$(Configuration)'=='Debug'">$(_ZVcpkgCurrentInstalledDir)debug\bin\</WebView2LoaderDir>
+      <WebView2LoaderDir Condition="'$(Configuration)'!='Debug'">$(_ZVcpkgCurrentInstalledDir)bin\</WebView2LoaderDir>
+    </PropertyGroup>
+    <Copy SourceFiles="$(WebView2LoaderDir)WebView2Loader.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(WebView2LoaderDir)WebView2Loader.dll')" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

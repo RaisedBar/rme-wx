@@ -46,8 +46,10 @@ private:
     void onPageChanged();
     // Notebook tab 1..6; moves the focus into the page. sayTab: the screen reader says the tab's
     // name before the control the focus moves to.
-    void showPage(int tab, bool sayTab = false);
-    void ensureMixer();
+    // channel: the Channel Settings channel when the page does not know it yet.
+    void showPage(int tab, bool sayTab = false, const wxString& channel = {});
+    // Shows the Mixer tab if another is shown, saying "Mixer" unless sayTab is false; true if it did.
+    bool ensureMixer(bool sayTab = true);
     void speakLevels();
     void loadQuickWorkspace();
     // Mixer > Rename Channel (F2): the channel of the focused strip, or the one on Channel Settings.

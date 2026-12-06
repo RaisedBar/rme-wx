@@ -24,6 +24,9 @@ public:
 
     int page() const { return page_; }
     void takeFocus();
+    // When the notebook shows this tab it focuses the page: go straight to the control takeFocus
+    // picks, so the screen reader hears one focus change, not the first control's and then that.
+    void SetFocus() override { takeFocus(); }
     // "AN 1: level left -12.0 dB, right -14.5 dB", or empty if the page has no levels.
     wxString levelSummary() const;
     // The channel shown on Channel Settings (empty until TotalMix FX has sent its name).

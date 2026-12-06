@@ -18,6 +18,10 @@ void setValue(wxWindow*, const wxString&) {}
 void setValueSource(wxWindow*, std::function<wxString()>) {}
 
 bool prefixNextFocus(const wxString&, int) { return false; }
+void prefixGroupEntered(wxWindow*) {}
+void setGroupLabel(wxWindow* group, const wxString& label) {
+    if (group && group->GetLabel() != label) group->SetLabel(label);
+}
 
 wxString spokenText(wxWindow* w) { return w ? wxControl::RemoveMnemonics(w->GetLabel()) : wxString(); }
 

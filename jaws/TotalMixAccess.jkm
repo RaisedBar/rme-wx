@@ -1,5 +1,7 @@
 ; TotalMix Access: let Ctrl+Left and Ctrl+Right change the bank without JAWS reading a word.
 ; These JAWS default scripts only pass the key on to the program.
+; JAWSKey+Q says that the TotalMix Access scripts are loaded (TotalMixAccess.jss).
 [Common Keys]
 Control+LeftArrow=MagSayPriorCharacter
 Control+RightArrow=MagSayNextCharacter
+JAWSKey+Q=ScriptFileName

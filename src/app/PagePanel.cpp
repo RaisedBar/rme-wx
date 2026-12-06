@@ -1,15 +1,54 @@
 #include "PagePanel.h"
+#include "ContextHelp.h"
 
 #include <wx/wrapsizer.h>
 
 #include "Accessibility.h"
+
+#include <algorithm>
+
+namespace {
+
+// wxWrapSizer reports a minimum height for one row only, and a scrolled window asks for it without
+// saying the width. So the page's scrolled height was too small, the last row of groups was
+// squeezed to nothing, and its group boxes no longer surrounded their controls: JAWS then could not
+// say which group a control was in (Dynamics and Auto Level on Channel Settings). This sizer wraps
+// the items into rows for the window's current width, the way wxWrapSizer does, and adds up the rows.
+class FittingWrapSizer : public wxWrapSizer {
+public:
+    using wxWrapSizer::wxWrapSizer;
+    wxSize CalcMin() override {
+        wxSize min = wxWrapSizer::CalcMin();
+        const int width = m_containingWindow ? m_containingWindow->GetClientSize().x : 0;
+        if (width > 0) min.y = std::max(min.y, wrappedHeight(width));
+        return min;
+    }
+
+private:
+    int wrappedHeight(int width) const {
+        int total = 0, rowWidth = 0, rowHeight = 0;
+        for (wxSizerItem* item : m_children) {
+            if (!item->IsShown()) continue;
+            const wxSize m = item->GetMinSizeWithBorder();
+            if (rowWidth > 0 && rowWidth + m.x > width) {
+                total += rowHeight;
+                rowWidth = rowHeight = 0;
+            }
+            rowWidth += m.x;
+            rowHeight = std::max(rowHeight, m.y);
+        }
+        return total + rowHeight;
+    }
+};
+
+}  // namespace
 
 PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page, const std::string& onlyGroup)
     : wxScrolledWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL),
       ctx_(ctx),
       page_(page) {
     SetScrollRate(0, FromDIP(12));
-    auto* wrap = new wxWrapSizer(wxHORIZONTAL);
+    auto* wrap = new FittingWrapSizer(wxHORIZONTAL);
     const auto params = rme::paramsForPage(page);
     for (const std::string& group : rme::groupsForPage(page)) {
         if (!onlyGroup.empty() && group != onlyGroup) continue;
@@ -35,6 +74,8 @@ PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page, const std::str
             auto* boxed = new wxStaticBoxSizer(wxVERTICAL, this, wxString::FromUTF8(group));
             sb = boxed->GetStaticBox();
             box = boxed;
+            if (const wxString text = help::groupText(page, group); !text.empty())
+                help::set(sb, wxString::FromUTF8(group), text);
         }
         auto* grid = new wxFlexGridSizer(3, 0, 0);
         grid->AddGrowableCol(1);
@@ -48,24 +89,26 @@ PagePanel::PagePanel(wxWindow* parent, AppContext& ctx, int page, const std::str
     }
     SetSizer(wrap);
     FitInside();
+    // F1 on any control of the tab ends with a description of the tab.
+    const int tab = onlyGroup == "Control Room" ? 5 : onlyGroup == "Global" ? 6 : page;
+    static const char* const tabNames[] = {"", "Mixer", "Channel Settings", "FX and Snapshots", "Room EQ",
+                                           "Control Room", "Global"};
+    if (tab >= 1 && tab <= 6) help::set(this, wxString(tabNames[tab]) + " tab", help::tabText(tab));
 
-    // Channel Settings and Room EQ are about one channel: their controls' names start with the
-    // channel name ("AN 1 Volume"), except in the Channel box, whose name field shows it.
-    if (page == 2 || page == 4) {
-        ParamControl* nameField = nullptr;
-        for (const auto& c : controls_)
-            if (c->def().name == "trackname") nameField = c.get();
-        if (nameField)
-            nameField->onTextChanged = [this](const wxString& name) {
-                for (const auto& c : controls_)
-                    if (c->def().group != "Channel") c->setAccessiblePrefix(name);
-            };
-    }
+    // Channel Settings and Room EQ are about one channel. Its name is said with the tab's name when
+    // the tab is shown (MainFrame::showPage) and when it changes, not with every control.
 }
 
 PagePanel::~PagePanel() = default;
 
 void PagePanel::takeFocus() {
+    // Channel Settings starts on the channel's Volume.
+    if (page_ == 2)
+        for (const auto& c : controls_)
+            if (c->def().name == "volume" && c->control()->IsShown() && c->control()->IsEnabled()) {
+                c->control()->SetFocus();
+                return;
+            }
     if (bus_) {
         bus_->focusWindow()->SetFocus();
         return;

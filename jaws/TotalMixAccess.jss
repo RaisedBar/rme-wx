@@ -7,3 +7,7 @@
 Int Function ShouldSayFunctionsSpeakSlider (int theTypeCode)
 return 0 ; false: the app says the value
 EndFunction
+
+Script ScriptFileName () ; JAWSKey+Q
+ScriptAndAppNames ("TotalMix Access")
+EndScript

@@ -8,7 +8,12 @@
 #include <wx/slider.h>
 #include <wx/spinctrl.h>
 #include <wx/tglbtn.h>
+#include <wx/statbox.h>
 #include <wx/time.h>
+#include <wx/timer.h>
+#include <wx/weakref.h>
+
+#include <algorithm>
 
 #include <windows.h>
 #include <initguid.h>  // define the PROPID_ACC_* GUIDs in this translation unit
@@ -36,15 +41,61 @@ namespace {
 struct FocusPrefix {
     wxString text;
     wxLongLong until = 0;
+    wxWeakRef<wxWindow> before;  // had the focus when the prefix was set
 };
 FocusPrefix& focusPrefix() {
     static FocusPrefix p;
     return p;
 }
 
+// The group box that directly holds 'w', if it does not also hold 'other': JAWS names a group box
+// when the focus moves into it, before the control, and only the one the control is directly in.
+wxWindow* newGroup(wxWindow* w, wxWindow* other) {
+    wxWindow* parent = w ? w->GetParent() : nullptr;
+    if (!dynamic_cast<wxStaticBox*>(parent)) return nullptr;
+    for (wxWindow* o = other; o; o = o->GetParent())
+        if (o == parent) return nullptr;
+    return parent;
+}
+
+// The group box whose label carries a prefix (prefixGroupEntered): its own label and the prefix.
+// The label is given back only once the focus has left the box: changing the name of a group the
+// focus is in makes JAWS say the new name.
+struct GroupPrefix {
+    wxWeakRef<wxWindow> group;
+    wxString label, prefix;
+};
+GroupPrefix& groupPrefix() {
+    static GroupPrefix g;
+    return g;
+}
+
+void restoreGroup() {
+    GroupPrefix& g = groupPrefix();
+    if (g.group && g.group->GetLabel() != g.label) g.group->SetLabel(g.label);
+    g = GroupPrefix();
+}
+
+// Checks every 250 ms whether the focus has left the group box, and then gives its label back.
+wxTimer& restoreTimer() {
+    static wxTimer* t = [] {
+        auto* timer = new wxTimer();
+        timer->Bind(wxEVT_TIMER, [timer](wxTimerEvent&) {
+            GroupPrefix& g = groupPrefix();
+            wxWindow* focus = wxWindow::FindFocus();
+            if (g.group && focus && g.group->IsDescendant(focus)) return;
+            restoreGroup();
+            timer->Stop();
+        });
+        return timer;
+    }();
+    return *t;
+}
+
 // The prefix for 'w' while it has the focus and the prefix has not run out. Whichever control
 // has the focus gets it: changing the notebook tab may move the focus into the page before the
-// app moves it to the control it wants.
+// app moves it to the control it wants. Not when the focus has gone into a group box: JAWS says
+// the group box's label first, so the label carries the prefix instead (prefixGroupEntered).
 wxString prefixFor(wxWindow* w) {
     FocusPrefix& p = focusPrefix();
     if (p.text.empty()) return {};
@@ -52,7 +103,8 @@ wxString prefixFor(wxWindow* w) {
         p = FocusPrefix();
         return {};
     }
-    return w == wxWindow::FindFocus() ? p.text : wxString();
+    if (w != wxWindow::FindFocus() || newGroup(w, p.before)) return {};
+    return p.text;
 }
 
 // ---- wxAccessible override ------------------------------------------------------------
@@ -198,11 +250,43 @@ void setValue(wxWindow* w, const wxString& value) {
     annotate(w, PROPID_ACC_VALUE, value, false);
 }
 
+void prefixGroupEntered(wxWindow* before) {
+    FocusPrefix& p = focusPrefix();
+    if (p.text.empty() || wxGetLocalTimeMillis() > p.until) return;
+    p.before = before;
+    wxWindow* group = newGroup(wxWindow::FindFocus(), before);
+    if (!group) return;  // the focused control's name carries the prefix (prefixFor)
+    // JAWS takes a group box's name from its label, not from its accessible object, so put the
+    // prefix in the label itself ("Mixer, AN 1") until the focus leaves the box.
+    GroupPrefix& g = groupPrefix();
+    if (g.group != group) {
+        restoreGroup();  // the focus has left that one
+        g.group = group;
+        g.label = group->GetLabel();
+    }
+    g.prefix = p.text;
+    const wxString shown = g.prefix + ", " + g.label;
+    if (group->GetLabel() != shown) group->SetLabel(shown);
+    restoreTimer().Start(250);
+}
+
+void setGroupLabel(wxWindow* group, const wxString& label) {
+    if (!group) return;
+    GroupPrefix& g = groupPrefix();
+    wxString shown = label;
+    if (g.group == group) {
+        g.label = label;
+        shown = g.prefix + ", " + label;
+    }
+    if (group->GetLabel() != shown) group->SetLabel(shown);
+}
+
 bool prefixNextFocus(const wxString& prefix, int ms) {
     FocusPrefix& p = focusPrefix();
     p = FocusPrefix();
     p.text = prefix;
     p.until = wxGetLocalTimeMillis() + ms;
+    p.before = wxWindow::FindFocus();
     return true;
 }
 
