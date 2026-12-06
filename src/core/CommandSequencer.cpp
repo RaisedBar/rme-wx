@@ -571,18 +571,97 @@ bool CommandSequencer::startSubmixScan(int userPage, int64_t /*nowMs*/, std::str
     if (!startScan(userPage, error)) return false;
     scanned_.clear();
     silent_.clear();
+    recordOriginal([this]() { scanSubmixes(); });
+    return true;
+}
+
+void CommandSequencer::scanSubmixes() {
     // Learns every row's strips (for the channel number limits) and the Outputs row's last
     // strip, the last output: the submix sweep stops there.
-    recordOriginal([this]() {
-        pageRows(0, [this]() {
-            if (rowLast_[2].empty()) {
-                restoreRowAndBank([this]() { fail("TotalMix FX sent no output names"); });
-                return;
-            }
-            restoreRowAndBank([this]() { scanSubmix(0, 0, std::string()); });
-        });
+    pageRows(0, [this]() {
+        if (rowLast_[2].empty()) {
+            restoreRowAndBank([this]() { fail("TotalMix FX sent no output names"); });
+            return;
+        }
+        restoreRowAndBank([this]() { scanSubmix(0, 0, std::string()); });
+    });
+}
+
+CommandSequencer::Layout CommandSequencer::layout() const {
+    Layout l;
+    l.submixes = submixes_;
+    for (int b = 0; b < 3; ++b) {
+        l.rowStrips[b].assign(rowStrips_[b].begin(), rowStrips_[b].end());
+        l.rowLast[b] = rowLast_[b];
+    }
+    return l;
+}
+
+bool CommandSequencer::startLayoutCheck(const Layout& saved, int userPage, int64_t /*nowMs*/, std::string& error) {
+    if (!startScan(userPage, error)) return false;
+    scanned_.clear();
+    silent_.clear();
+    recordOriginal([this, saved]() {
+        if (!layoutFits(saved)) {
+            notice_ = "The submix names learned before do not match TotalMix FX. Learning them again. Changes are "
+                      "paused until it finishes.";
+            scanSubmixes();
+            return;
+        }
+        submixes_ = saved.submixes;
+        ++submixesVersion_;
+        for (int b = 0; b < 3; ++b) {
+            rowStrips_[b] = std::set<std::string>(saved.rowStrips[b].begin(), saved.rowStrips[b].end());
+            rowStrips_[b].erase(std::string());
+            rowLast_[b] = saved.rowLast[b];
+        }
+        result_ = "Using the submix names learned before";
+        restorePage(1);
     });
     return true;
+}
+
+bool CommandSequencer::layoutFits(const Layout& l) const {
+    // A /setSubmix value past the outputs can crash TotalMix FX: the scan never goes past twice
+    // the number of output strips, so neither may a saved (or hand-edited) layout.
+    const size_t outputs = l.rowStrips[2].size();
+    if (l.submixes.empty() || l.rowLast[2].empty() || outputs == 0) return false;
+    for (const Submix& s : l.submixes)
+        if (s.index < 0 || static_cast<size_t>(s.index) >= 2 * outputs) return false;
+    for (int b = 0; b < 3; ++b)
+        if (!l.rowLast[b].empty() &&
+            std::find(l.rowStrips[b].begin(), l.rowStrips[b].end(), l.rowLast[b]) == l.rowStrips[b].end())
+            return false;
+    if (originalSubmix_.empty() || originalRow_ < 0) return false;
+    if (std::none_of(l.submixes.begin(), l.submixes.end(), [&](const Submix& s) { return s.name == originalSubmix_; }))
+        return false;
+    const auto bank = currentBank();
+    if (bank.empty()) return false;
+    const auto& strips = l.rowStrips[originalRow_];
+    for (const auto& name : bank)
+        if (!name.empty() && std::find(strips.begin(), strips.end(), name) == strips.end()) return false;
+    return true;
+}
+
+std::string CommandSequencer::takeNotice() {
+    std::string n;
+    n.swap(notice_);
+    return n;
+}
+
+void CommandSequencer::renameInLayout(Bus bus, const std::string& oldName, const std::string& newName) {
+    if (oldName.empty() || newName.empty() || oldName == newName) return;
+    const int b = static_cast<int>(bus);
+    if (rowStrips_[b].erase(oldName) > 0) rowStrips_[b].insert(newName);
+    if (rowLast_[b] == oldName) rowLast_[b] = newName;
+    if (bus != Bus::Output) return;
+    bool changed = false;
+    for (Submix& s : submixes_)
+        if (s.name == oldName) {
+            s.name = newName;
+            changed = true;
+        }
+    if (changed) ++submixesVersion_;
 }
 
 std::vector<std::string> CommandSequencer::currentBank() const {

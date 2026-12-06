@@ -17,10 +17,14 @@
 //   <Osc host="127.0.0.1" sendPort="7001" receivePort="9001"/>
 //   <Mixer bankSize="8"/>                         <!-- 1 to 8 -->
 //   <Log incoming="1" levels="0"/>
-//   <Announcements debounceSeconds="0.05"/>      <!-- 0 to 5 seconds -->
+//   <Announcements debounceSeconds="0.5"/>       <!-- 0 to 5 seconds -->
 //   <Voice enabled="0" wakeWord="TotalMix" minConfidence="0.5" device=""/>
 //   <NoiseCheck thresholdDb="-80" listenSeconds="2"/>
 //   <Rename quickWorkspace="1"/>                 <!-- 1 to 30 -->
+//   <Layout>                                     <!-- written by the app after a submix scan -->
+//     <Row row="0" last="AN 8"><Strip name="AN 1"/>...</Row>   <!-- 0 Inputs, 1 Playbacks, 2 Outputs -->
+//     <Submix index="0" name="AN 1/2"/>...
+//   </Layout>
 // </TotalMixAccess>
 
 namespace {
@@ -101,8 +105,8 @@ bool SettingsStore::load(Settings& out, wxString& error) {
     double v = 0;
     if (wxXmlNode* a = findChild(root, "Announcements"))
         if (a->GetAttribute("debounceSeconds").Trim().Trim(false).ToCDouble(&v) && v >= 0 &&
-            v <= Settings::kMaxDebounceSeconds)
-            s.announceDebounceSeconds = v;
+            v <= Settings::kMaxDebounceSeconds && !Settings::oldDefaultDebounce(v))
+            s.announceDebounceSeconds = v;  // the old default, saved without being chosen, gives the new one
     if (wxXmlNode* voice = findChild(root, "Voice")) {
         attrBool(voice, "enabled", s.voiceEnabled);
         const wxString wake = voice->GetAttribute("wakeWord").Trim().Trim(false);
@@ -116,6 +120,32 @@ bool SettingsStore::load(Settings& out, wxString& error) {
         attrLong(noise, "listenSeconds", 1, 10, s.noiseListenSeconds);
     }
     if (wxXmlNode* rename = findChild(root, "Rename")) attrLong(rename, "quickWorkspace", 1, 30, s.renameQuickWorkspace);
+    if (wxXmlNode* lay = findChild(root, "Layout")) {
+        Settings::Layout l;
+        bool ok = true;
+        for (wxXmlNode* n = lay->GetChildren(); n; n = n->GetNext()) {
+            if (n->GetType() != wxXML_ELEMENT_NODE) continue;
+            if (n->GetName() == "Row") {
+                int row = 0;
+                if (!attrLong(n, "row", 0, 2, row)) {
+                    ok = false;
+                    continue;
+                }
+                l.rowLast[row] = n->GetAttribute("last").utf8_string();
+                for (wxXmlNode* st = n->GetChildren(); st; st = st->GetNext())
+                    if (st->GetType() == wxXML_ELEMENT_NODE && st->GetName() == "Strip")
+                        l.rowStrips[row].push_back(st->GetAttribute("name").utf8_string());
+            } else if (n->GetName() == "Submix") {
+                int index = 0;
+                if (!attrLong(n, "index", 0, 1023, index)) {
+                    ok = false;
+                    continue;
+                }
+                l.submixes.emplace_back(index, n->GetAttribute("name").utf8_string());
+            }
+        }
+        if (ok) s.layout = std::move(l);  // checked again, against TotalMix FX, before use
+    }
     out = s;
     return true;
 }
@@ -143,7 +173,8 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     wxXmlNode* log = addElement(root, "Log");
     log->AddAttribute("incoming", in.logIncoming ? "1" : "0");
     log->AddAttribute("levels", in.logLevels ? "1" : "0");
-    addComment(root, " Seconds to wait after the last change from TotalMix FX before announcing it (0 to 5). ");
+    addComment(root, " Seconds to wait after the last change of a control from TotalMix FX, e.g. turning the volume "
+                     "knob, before announcing it (0 to 5). ");
     addElement(root, "Announcements")->AddAttribute("debounceSeconds", wxString::FromCDouble(in.announceDebounceSeconds));
     addComment(root, " Voice control: wake word, minimum recognition confidence (0 to 1), microphone name (empty = "
                      "any headset). ");
@@ -159,6 +190,24 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     noise->AddAttribute("listenSeconds", wxString::Format("%d", in.noiseListenSeconds));
     addComment(root, " Mixer > Rename Channel: the TotalMix FX Quick Workspace (1 to 30) that holds the current mix. ");
     addElement(root, "Rename")->AddAttribute("quickWorkspace", wxString::Format("%d", in.renameQuickWorkspace));
+    if (!in.layout.empty()) {
+        addComment(root, " Submix and channel names learned from TotalMix FX (Mixer > Learn Submix Names). At the start "
+                         "the app checks them against TotalMix FX and learns them again if they differ. Delete this "
+                         "element to make it learn them again. ");
+        wxXmlNode* lay = addElement(root, "Layout");
+        for (int b = 0; b < 3; ++b) {
+            wxXmlNode* row = addElement(lay, "Row");
+            row->AddAttribute("row", wxString::Format("%d", b));
+            row->AddAttribute("last", wxString::FromUTF8(in.layout.rowLast[b]));
+            for (const auto& name : in.layout.rowStrips[b])
+                addElement(row, "Strip")->AddAttribute("name", wxString::FromUTF8(name));
+        }
+        for (const auto& [index, name] : in.layout.submixes) {
+            wxXmlNode* sub = addElement(lay, "Submix");
+            sub->AddAttribute("index", wxString::Format("%d", index));
+            sub->AddAttribute("name", wxString::FromUTF8(name));
+        }
+    }
 
     // Write to a temporary file and rename, so an interrupted save cannot corrupt the file.
     wxLogNull quiet;

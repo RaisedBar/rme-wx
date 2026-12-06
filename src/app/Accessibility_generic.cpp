@@ -15,6 +15,16 @@ void setDescription(wxWindow*, const wxString&) {}
 
 void setValue(wxWindow*, const wxString&) {}
 
+void setValueSource(wxWindow*, std::function<wxString()>) {}
+
+bool prefixNextFocus(const wxString&, int) { return false; }
+void prefixGroupEntered(wxWindow*) {}
+void setGroupLabel(wxWindow* group, const wxString& label) {
+    if (group && group->GetLabel() != label) group->SetLabel(label);
+}
+
+wxString spokenText(wxWindow* w) { return w ? wxControl::RemoveMnemonics(w->GetLabel()) : wxString(); }
+
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
     if (w) w->SetToolTip(name + ": " + value);
 }

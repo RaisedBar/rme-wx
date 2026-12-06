@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "AppContext.h"
@@ -62,9 +63,13 @@ private:
     void onText(const std::string& t);
     void onLocalSlider();
     void send(float v);
+    // True, after putting the control back, if the app refuses changes now (AppContext::refuseChange).
+    bool refused();
     int positionFromValue(float v) const;
+    void setSliderQuietly(int pos);  // a move from TotalMix FX: no value change event
+    bool onSliderKey(const wxKeyEvent& e);  // true if it handled the key
     float valueFromPosition(int pos) const;
-    wxString localText() const;
+    wxString localText(int pos = -1) const;  // for the slider position given, or the current one
     wxString valDisplay() const;
     void updateReadout();
     bool echoing() const;
@@ -93,6 +98,10 @@ private:
     bool haveValue_ = false;
     wxString valText_;        // TotalMix display string
     bool valFresh_ = false;   // valText_ belongs to the current value
+    int valPos_ = -1;         // slider position when valText_ arrived
+    // Lets the slider's accessible value callback tell whether this object still exists: the
+    // slider window can outlive it.
+    std::shared_ptr<int> alive_ = std::make_shared<int>(0);
     bool remoteAnnounced_ = false;  // a remote change was announced; its Val should replace it
     int64_t localMs_ = -100000;
     int64_t readoutMs_ = 0;

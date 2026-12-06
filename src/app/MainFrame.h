@@ -44,15 +44,20 @@ private:
     wxString noReplyMessage() const;
     void refreshPage();
     void onPageChanged();
-    void showPage(int page);  // 1..4; moves the focus into the page
-    void ensureMixer();
+    // Notebook tab 1..6; moves the focus into the page. sayTab: the screen reader says the tab's
+    // name before the control the focus moves to.
+    // channel: the Channel Settings channel when the page does not know it yet.
+    void showPage(int tab, bool sayTab = false, const wxString& channel = {});
+    // Shows the Mixer tab if another is shown, saying "Mixer" unless sayTab is false; true if it did.
+    bool ensureMixer(bool sayTab = true);
     void speakLevels();
     void loadQuickWorkspace();
     // Mixer > Rename Channel (F2): the channel of the focused strip, or the one on Channel Settings.
     void renameChannel();
     void checkRename(int64_t now);
     void showShortcuts();
-    int currentPage() const;
+    int tab() const;          // notebook tab, 1..6
+    int currentPage() const;  // TotalMix FX OSC page, 1..4, of the tab shown
 
     // Voice control.
     void startVoice();
@@ -62,8 +67,9 @@ private:
     void showVoiceSettings();
     void showVoiceCommands();
     void learnChannelNames();
-    void learnSubmixNames(bool automatic = false);
+    void learnSubmixNames();
     void learnSubmixNamesOnce();
+    void saveLayout();  // what the submix scan learned, into settings.xml
     void checkNoise();
     // Channel names for the parser: learned ones (with numbers) and the bank shown.
     std::vector<rme::voice::NamedChannel> voiceNames() const;
@@ -75,7 +81,9 @@ private:
     Settings settings_;
     rme::UdpSocket sock_;
     rme::Link link_;
-    ChangeAnnouncer announcer_;
+    ChangeAnnouncer announcer_;     // changes from TotalMix FX: settings_.announceDebounceSeconds
+    ChangeAnnouncer appAnnouncer_;  // the app's own news (bank, row, page, submix)
+    static constexpr int kAppAnnounceMs = 50;
     wxTimer timer_;
     rme::voice::CommandSequencer seq_;
     std::unique_ptr<VoiceInput> voice_;
@@ -89,6 +97,8 @@ private:
     uint64_t noiseShown_ = 0;     // seq_.noiseVersion() last reported
     uint64_t submixesShown_ = 0;  // seq_.submixesVersion() last given to mixer_
     PagePanel* pages_[3] = {};  // pages 2, 3, 4
+    PagePanel* controlRoom_ = nullptr;  // tab 5, part of OSC page 1
+    PagePanel* global_ = nullptr;       // tab 6, part of OSC page 1
     wxTextCtrl* log_ = nullptr;
 
     wxString pendingLog_;

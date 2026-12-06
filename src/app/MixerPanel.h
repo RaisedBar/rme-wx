@@ -12,6 +12,7 @@
 
 #include <wx/scrolwin.h>
 #include <wx/spinctrl.h>
+#include <wx/weakref.h>
 #include <wx/wx.h>
 
 #include <functional>
@@ -31,7 +32,21 @@ public:
     int bankSize() const { return static_cast<int>(strips_.size()); }
     void selectRow(int row);
     int row() const { return bus_->row(); }
+    // The control that had the focus when the tab was left (rememberFocus), else the first
+    // channel's Volume.
     void takeFocus();
+    // Call before another tab is shown, so that coming back returns to the same control; or with
+    // the control the focus should go to when the tab is next shown.
+    void rememberFocus(wxWindow* w = nullptr);
+    wxWindow* submixControl() const;
+    // The first control of strip 'n' (1-based) in tab order, or nullptr if the bank has no such strip.
+    wxWindow* stripControl(int n) const;
+    // Opens the strip that has the focus in Channel Settings (onOpenSettings). False if the focus
+    // is not in a strip.
+    bool openFocusedSettings();
+    // When the notebook shows this tab it focuses the page: go straight to the control takeFocus
+    // picks, so the screen reader hears one focus change, not the first control's and then that.
+    void SetFocus() override { takeFocus(); }
     // Focus the Submix list.
     void focusSubmix();
     // Focus the first control of strip 'n' (1-based) in tab order. False if the bank has no such strip.
@@ -54,6 +69,7 @@ public:
     std::function<void(int strip, const wxString& name)> onOpenSettings;
 
 private:
+    wxWeakRef<wxWindow> lastFocus_;
     struct Strip {
         int n = 0;  // 1-based
         wxPanel* panel = nullptr;  // holds the strip; destroying it removes everything

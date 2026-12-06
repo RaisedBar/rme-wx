@@ -7,6 +7,10 @@
 
 #include <wx/string.h>
 
+#include <string>
+#include <utility>
+#include <vector>
+
 struct Settings {
     // TotalMix FX: Options > Settings > OSC. "Remote Controller Address" must be this
     // computer; TotalMix's "Port incoming" is sendPort and "Port outgoing" is receivePort.
@@ -17,8 +21,12 @@ struct Settings {
     int bankSize = 8;
     bool logIncoming = true;
     bool logLevels = false;  // level meters arrive many times a second
-    // Seconds to wait after the last change from TotalMix FX before announcing it.
-    double announceDebounceSeconds = 0.05;
+    // Seconds to wait after the last change of a control from TotalMix FX before announcing it, so
+    // that turning a knob on the interface (e.g. the main volume) is said once it settles. Bank,
+    // row and page changes have their own short wait.
+    double announceDebounceSeconds = 0.5;
+    // Saved by earlier versions (and test builds) without being chosen: read as the default.
+    static bool oldDefaultDebounce(double v) { return v == 0.05 || v == 0.1; }
     static constexpr double kMaxDebounceSeconds = 5.0;
 
     // Voice control (Windows): listens on a headset microphone for "<wake word> <command>".
@@ -37,6 +45,15 @@ struct Settings {
     // Mixer > Rename Channel: the TotalMix FX Quick Workspace (1 to 30) the new name is written to
     // and loaded from.
     int renameQuickWorkspace = 1;
+
+    // What the last submix scan learned, so that it need not run at every start. The app checks
+    // it against TotalMix FX before using it. Empty until a scan has finished.
+    struct Layout {
+        std::vector<std::pair<int, std::string>> submixes;  // /setSubmix value and name (UTF-8)
+        std::vector<std::string> rowStrips[3];              // Inputs, Playbacks, Outputs
+        std::string rowLast[3];                             // each row's last strip
+        bool empty() const { return submixes.empty(); }
+    } layout;
 
     bool sameConnection(const Settings& o) const {
         return host == o.host && sendPort == o.sendPort && receivePort == o.receivePort;

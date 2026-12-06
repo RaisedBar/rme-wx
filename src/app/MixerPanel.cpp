@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "Accessibility.h"
+#include "ContextHelp.h"
 #include "Scale.h"
 
 using rme::Kind;
@@ -93,6 +94,19 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
         ctx_.sendFloat(rme::kSetBankStart, static_cast<float>(bankStart_->GetValue() - 1));
     });
     nav->Add(navGrid, 0, wxALL, FromDIP(2));
+    help::set(navBox, "Navigation", help::groupText(1, "Navigation"));
+    help::set(submix_, "Submix",
+              "The submix you are changing: each output has its own mix of the inputs and playbacks, and the Inputs "
+              "and Playbacks rows show the faders of the output chosen here. On the Outputs row, the output chosen "
+              "here is the one shown first.\n\n"
+              "The names come from TotalMix FX the first time the app connects, and are checked each time it "
+              "starts. Mixer > Learn Submix Names learns them again, for example after renaming outputs in TotalMix "
+              "FX. Ctrl+Shift+S comes here from anywhere.");
+    help::set(bankStart_, "Bank start",
+              "The first channel of the bank shown, counted in channels: a stereo channel counts as two and is "
+              "numbered by its left channel. It goes up to the last channel known on the row. Type a number or use "
+              "Up and Down Arrow.");
+    help::set(this, "Mixer tab", help::tabText(1));
     top->Add(nav, 0, wxEXPAND | wxALL, pad);
 
     // Channel strips
@@ -102,30 +116,8 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
     stripsWin_->SetSizer(stripsSizer_);
     buildStrips(bankSize);
 
-    // Control Room and Global, on the right as in TotalMix FX.
-    auto* right = new wxBoxSizer(wxVERTICAL);
-    auto* cr = new wxStaticBoxSizer(wxVERTICAL, this, "Control Room");
-    for (const rme::ParamDef* d : rme::paramsForPage(1)) {
-        if (d->group != "Control Room") continue;
-        const bool fader = d->kind == Kind::Fader;
-        fixed_.push_back(std::make_unique<ParamControl>(cr->GetStaticBox(), ctx_, *d, std::string(), fader));
-        if (fader)
-            fixed_.back()->addToColumn(cr);
-        else
-            cr->Add(fixed_.back()->control(), 0, wxALL, FromDIP(2));
-    }
-    right->Add(cr, 0, wxEXPAND | wxALL, pad);
-    auto* global = new wxStaticBoxSizer(wxVERTICAL, this, "Global");
-    for (const rme::ParamDef* d : rme::paramsForPage(1)) {
-        if (d->group != "Global") continue;
-        fixed_.push_back(std::make_unique<ParamControl>(global->GetStaticBox(), ctx_, *d));
-        global->Add(fixed_.back()->control(), 0, wxALL, FromDIP(2));
-    }
-    right->Add(global, 0, wxEXPAND | wxALL, pad);
-
     auto* middle = new wxBoxSizer(wxHORIZONTAL);
     middle->Add(stripsWin_, 1, wxEXPAND | wxALL, pad);
-    middle->Add(right, 0, wxEXPAND);
 
     auto* main = new wxBoxSizer(wxVERTICAL);
     main->Add(top, 0, wxEXPAND);
@@ -228,9 +220,16 @@ void MixerPanel::buildStrips(int count) {
         s->settings = new wxButton(sb, wxID_ANY, "Settings");
         Strip* raw = s.get();
         s->settings->Bind(wxEVT_BUTTON, [this, raw](wxCommandEvent&) {
+            rememberFocus();
             if (onOpenSettings) onOpenSettings(raw->n - 1, displayName(*raw));
         });
         s->box->Add(s->settings, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, pad);
+        help::set(sb, [this, raw]() { return displayName(*raw); }, [] { return help::stripText(); });
+        help::set(s->settings, [this, raw]() { return displayName(*raw) + " Settings"; }, [this, raw]() {
+            return "Opens " + displayName(*raw) +
+                   " on the Channel Settings tab (Alt+2), with all of its settings: gain, equaliser, dynamics and "
+                   "more.";
+        });
 
         // Volume and pan are used most, so they come first in the tab order; the layout is unchanged.
         wxWindow* volume = nullptr;
@@ -288,7 +287,7 @@ void MixerPanel::setStripName(Strip& s, const std::string& text) {
     const bool changed = name != s.name;
     s.name = name;
     const wxString shown = displayName(s);
-    s.box->GetStaticBox()->SetLabel(shown);
+    a11y::setGroupLabel(s.box->GetStaticBox(), shown);
     for (auto& c : s.controls) c->setNamePrefix(shown);
     // The group box gives the channel name; the button needs no copy of it.
     a11y::setDescription(s.settings, "Opens " + shown + " in the Channel Settings tab");
@@ -304,7 +303,19 @@ void MixerPanel::announceBank() {
         last = s->name;
     }
     if (first.empty() || !ctx_.announceChange) return;
-    ctx_.announceChange("bank", first == last ? "Channel " + first : "Channels " + first + " to " + last);
+    const wxString range = first == last ? "Channel " + first : "Channels " + first + " to " + last;
+    // Then the control with the focus, which now belongs to another channel: its strip, name and
+    // value ("Channels AN 1 to AN 8, AN 3, Volume slider -6.0 dB"). The faders move without telling
+    // the screen reader (ParamControl::setSliderQuietly), so this is the only place it is said.
+    // CallAfter: the rest of the bank's values arrive in the same batch as the names.
+    CallAfter([this, range]() {
+        wxString text = range;
+        wxWindow* focus = wxWindow::FindFocus();
+        bool inStrip = false;
+        const wxString strip = stripNameAt(focus, inStrip);
+        if (inStrip) text += ", " + (strip.empty() ? wxString() : strip + ", ") + a11y::spokenText(focus);
+        ctx_.announceChange("bank", text);
+    });
 }
 
 void MixerPanel::applyRow() {
@@ -331,7 +342,44 @@ void MixerPanel::applyRow() {
 
 void MixerPanel::selectRow(int row) { bus_->select(row); }
 
+void MixerPanel::rememberFocus(wxWindow* w) {
+    if (!w) w = wxWindow::FindFocus();
+    if (w && IsDescendant(w)) lastFocus_ = w;
+}
+
+wxWindow* MixerPanel::submixControl() const { return submix_; }
+
+wxWindow* MixerPanel::stripControl(int n) const {
+    if (n < 1 || n > static_cast<int>(strips_.size())) return nullptr;
+    // The first control in tab order that the current row shows (normally Volume).
+    for (wxWindow* w : strips_[n - 1]->box->GetStaticBox()->GetChildren())
+        if (w->IsShown() && w->IsEnabled() && w->CanAcceptFocus()) return w;
+    return nullptr;
+}
+
+bool MixerPanel::openFocusedSettings() {
+    wxWindow* focus = wxWindow::FindFocus();
+    for (const auto& s : strips_) {
+        if (!focus || !s->box->GetStaticBox()->IsDescendant(focus)) continue;
+        rememberFocus();
+        if (onOpenSettings) onOpenSettings(s->n - 1, displayName(*s));
+        return true;
+    }
+    return false;
+}
+
 void MixerPanel::takeFocus() {
+    if (wxWindow* w = lastFocus_.get(); w && IsDescendant(w) && w->IsShown() && w->IsEnabled()) {
+        w->SetFocus();
+        return;
+    }
+    // The first channel's Volume, else the first fader shown.
+    if (!strips_.empty())
+        for (const auto& c : strips_.front()->controls)
+            if (c->def().name == "volume" && c->control()->IsShown() && c->control()->IsEnabled()) {
+                c->control()->SetFocus();
+                return;
+            }
     for (const auto& s : strips_)
         for (const auto& c : s->controls)
             if (c->def().kind == Kind::Fader) {
@@ -343,16 +391,9 @@ void MixerPanel::takeFocus() {
 void MixerPanel::focusSubmix() { submix_->SetFocus(); }
 
 bool MixerPanel::focusStrip(int n) {
-    if (n < 1 || n > static_cast<int>(strips_.size())) return false;
-    const Strip& s = *strips_[n - 1];
-    // The first control in tab order that the current row shows (normally Volume).
-    for (wxWindow* w : s.box->GetStaticBox()->GetChildren()) {
-        if (w->IsShown() && w->IsEnabled() && w->CanAcceptFocus()) {
-            w->SetFocus();  // the scrolled window brings the strip into view
-            return true;
-        }
-    }
-    return false;
+    wxWindow* w = stripControl(n);
+    if (w) w->SetFocus();  // the scrolled window brings the strip into view
+    return w != nullptr;
 }
 
 wxString MixerPanel::stripNameAt(const wxWindow* focus, bool& inStrip) const {

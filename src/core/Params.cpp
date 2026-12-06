@@ -1,4 +1,5 @@
 #include "Params.h"
+#include "Scale.h"
 
 #include <algorithm>
 #include <cctype>
@@ -12,7 +13,7 @@ std::string ParamDef::address() const {
 
 int ParamDef::sliderSteps() const {
     switch (kind) {
-        case Kind::Fader: return 142;  // 0.5 dB steps from -65 to +6 dB
+        case Kind::Fader: return scale::kFaderSteps;  // 0.1 dB positions from -65 to +6 dB
         case Kind::Freq: return 200;   // about 1/20 octave per step
         case Kind::Lin:
             if (readout == Readout::Selection && choices.size() >= 2) return static_cast<int>(choices.size()) - 1;

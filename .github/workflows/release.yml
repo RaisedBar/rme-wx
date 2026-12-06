@@ -42,7 +42,7 @@ jobs:
           restore-keys: vcpkg-windows-static-
 
       - name: Install wxWidgets
-        run: '& "$env:VCPKG_ROOT\vcpkg.exe" install wxwidgets:x64-windows-static'
+        run: '& "$env:VCPKG_ROOT\vcpkg.exe" install "wxwidgets[webview]:x64-windows-static"'
 
       - name: Configure
         run: >
@@ -62,7 +62,7 @@ jobs:
           version=$(sed -nE 's/^project\(TotalMixAccess VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
           dir="TotalMixAccess-$version-windows-x64"
           mkdir "$dir"
-          cp build/win/Release/TotalMixAccess.exe README.md LICENSE "$dir/"
+          cp build/win/Release/TotalMixAccess.exe README.md LICENSE jaws/TotalMixAccess.jcf jaws/TotalMixAccess.jkm jaws/TotalMixAccess.jss jaws/TotalMixAccess.jsb "$dir/"
           7z a "$dir.zip" "$dir"
 
       - uses: actions/upload-artifact@v4
@@ -92,7 +92,7 @@ jobs:
       - name: Install wxWidgets (arm64 and x86_64)
         run: |
           brew install autoconf automake libtool nasm || true
-          "$VCPKG_ROOT/vcpkg" install wxwidgets:arm64-osx wxwidgets:x64-osx
+          "$VCPKG_ROOT/vcpkg" install "wxwidgets[webview]:arm64-osx" "wxwidgets[webview]:x64-osx"
 
       - name: Build arm64 and x86_64
         run: |
@@ -146,6 +146,8 @@ jobs:
           Portable builds of TotalMix Access, an accessible OSC remote for RME TotalMix FX. No installer: unzip and run.
 
           **Windows (x64):** unzip and run `TotalMixAccess.exe`. Settings are saved in `%APPDATA%\TotalMixAccess\settings.xml`.
+
+          **JAWS users:** copy `TotalMixAccess.jcf` into your JAWS settings folder (see the README), or JAWS reads the faders as percentages instead of dB. Copy `TotalMixAccess.jkm` there too, or JAWS reads a word each time Ctrl+Left or Ctrl+Right changes the bank, and `TotalMixAccess.jss` and `TotalMixAccess.jsb`, or JAWS says the previous value when an arrow key moves a fader.
 
           **macOS 11 or later (Apple silicon and Intel):** unzip and move `TotalMix Access.app` wherever you like. The app is not notarized, so the first time, Control-click it and choose Open, or run `xattr -dr com.apple.quarantine "TotalMix Access.app"`.
 

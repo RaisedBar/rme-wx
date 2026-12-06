@@ -4,7 +4,13 @@
 #include <cmath>
 
 #include "Accessibility.h"
+#include "ContextHelp.h"
 #include "Scale.h"
+
+#ifdef __WXMSW__
+#include <windows.h>
+#include <commctrl.h>
+#endif
 
 using rme::Kind;
 using rme::Readout;
@@ -36,6 +42,7 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             spacer_ = new wxStaticText(parent, wxID_ANY, "");
             auto* b = new wxButton(parent, wxID_ANY, label);
             b->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                if (refused()) return;
                 localMs_ = nowMs();
                 if (ctx_.beginQuiet) ctx_.beginQuiet();
                 send(1.0f);
@@ -48,6 +55,7 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             spacer_ = new wxStaticText(parent, wxID_ANY, "");
             check_ = new wxCheckBox(parent, wxID_ANY, label);
             check_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+                if (refused()) return;
                 localMs_ = nowMs();
                 // A toggle is switched by sending 1.0; TotalMix FX answers with the new state.
                 send(def_.kind == Kind::Toggle ? 1.0f : (check_->GetValue() ? 1.0f : 0.0f));
@@ -59,6 +67,7 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             spacer_ = new wxStaticText(parent, wxID_ANY, "");
             toggle_ = new wxToggleButton(parent, wxID_ANY, label);
             toggle_->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent&) {
+                if (refused()) return;
                 localMs_ = nowMs();
                 if (ctx_.beginQuiet) ctx_.beginQuiet();  // e.g. a snapshot changes many values
                 send(1.0f);
@@ -74,15 +83,21 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             long style = vertical ? (wxSL_VERTICAL | wxSL_INVERSE) : wxSL_HORIZONTAL;
             wxSize size = vertical ? parent->FromDIP(wxSize(-1, 160)) : parent->FromDIP(wxSize(160, -1));
             slider_ = new wxSlider(parent, wxID_ANY, 0, 0, steps, wxDefaultPosition, size, style);
-            slider_->SetLineSize(1);
+            slider_->SetLineSize(def_.kind == Kind::Fader ? rme::scale::kFaderLineSteps : 1);
             if (def_.kind == Kind::Fader)
-                slider_->SetPageSize(6);  // 3 dB
+                slider_->SetPageSize(rme::scale::kFaderPageSteps);
             else
                 slider_->SetPageSize(std::max(1, steps / 10));
             // Start at a neutral position until TotalMix FX reports the value.
             if (def_.readout == Readout::Pan) slider_->SetValue(steps / 2);
             if (def_.kind == Kind::Fader) slider_->SetValue(positionFromValue(static_cast<float>(rme::scale::dbToFader(0.0))));
             slider_->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) { onLocalSlider(); });
+            slider_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& e) {
+                if (!onSliderKey(e)) e.Skip();
+            });
+            a11y::setValueSource(slider_, [this, alive = std::weak_ptr<int>(alive_)]() {
+                return alive.expired() ? wxString() : displayText();
+            });
             ctrl_ = slider_;
             valueText(vertical ? 70 : 90);
             break;
@@ -92,6 +107,7 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             spin_ = new wxSpinCtrl(parent, wxID_ANY, "", wxDefaultPosition, parent->FromDIP(wxSize(80, -1)),
                                    wxSP_ARROW_KEYS, def_.minValue, def_.maxValue, def_.minValue);
             spin_->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) {
+                if (refused()) return;
                 localMs_ = nowMs();
                 valFresh_ = false;
                 value_ = static_cast<float>(spin_->GetValue());
@@ -124,6 +140,13 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
     a11y::setName(ctrl_, wxString::FromUTF8(rme::accessibleLabel(def_)));
     if (!def_.help.empty() && def_.kind != Kind::Level) a11y::setDescription(ctrl_, wxString::FromUTF8(def_.help));
     updateReadout();
+    // F1: what the control does, its current value and how to change it.
+    help::set(
+        ctrl_,
+        [this, alive = std::weak_ptr<int>(alive_)]() { return alive.expired() ? wxString() : announcedName(); },
+        [this, alive = std::weak_ptr<int>(alive_)]() {
+            return alive.expired() ? wxString() : help::paramText(def_, displayText(), address_);
+        });
 
     ControlRegistry::Target t;
     t.value = [this](float v) { onValue(v); };
@@ -195,23 +218,23 @@ int ParamControl::positionFromValue(float v) const {
     const int steps = def_.sliderSteps();
     if (def_.kind == Kind::Fader) {
         const double db = rme::scale::faderToDb(v);
-        return std::clamp(static_cast<int>(std::lround((db - rme::scale::kFaderMinDb) * 2.0)), 0, steps);
+        return std::clamp(static_cast<int>(std::lround((db - rme::scale::kFaderMinDb) / rme::scale::kFaderStepDb)), 0, steps);
     }
     return std::clamp(static_cast<int>(std::lround(std::clamp(v, 0.0f, 1.0f) * steps)), 0, steps);
 }
 
 float ParamControl::valueFromPosition(int pos) const {
-    if (def_.kind == Kind::Fader) return static_cast<float>(rme::scale::dbToFader(rme::scale::kFaderMinDb + pos * 0.5));
+    if (def_.kind == Kind::Fader) return static_cast<float>(rme::scale::dbToFader(rme::scale::kFaderMinDb + pos * rme::scale::kFaderStepDb));
     return static_cast<float>(pos) / static_cast<float>(def_.sliderSteps());
 }
 
-wxString ParamControl::localText() const {
+wxString ParamControl::localText(int pos) const {
     if (slider_) {
-        const int pos = slider_->GetValue();
+        if (pos < 0) pos = slider_->GetValue();
         const double norm = static_cast<double>(pos) / def_.sliderSteps();
         std::string s;
         if (def_.kind == Kind::Fader)
-            s = rme::scale::formatDb(rme::scale::kFaderMinDb + pos * 0.5);
+            s = rme::scale::formatDb(rme::scale::kFaderMinDb + pos * rme::scale::kFaderStepDb);
         else if (def_.kind == Kind::Freq)
             s = rme::scale::formatFreq(rme::scale::normToFreq(norm));
         else if (def_.readout == Readout::Pan)
@@ -239,7 +262,11 @@ wxString ParamControl::displayText() const {
     if (text_) return text_->GetValue();
     if (def_.kind == Kind::Level) return valText_.empty() ? wxString("no data") : valDisplay();
     if (slider_ || spin_) {
-        if (valFresh_ && !valText_.empty() && def_.readout != Readout::None) return valDisplay();
+        // When a key moves the slider, a screen reader asks for the value before wxEVT_SLIDER
+        // arrives, so TotalMix's text can belong to the old position. Where the local scale is
+        // exact, use it until TotalMix's text for the new position comes.
+        const bool moved = slider_ && slider_->GetValue() != valPos_ && localScaleExact();
+        if (valFresh_ && !valText_.empty() && def_.readout != Readout::None && !moved) return valDisplay();
         return localText();
     }
     return {};
@@ -252,7 +279,9 @@ void ParamControl::updateReadout() {
         if (readout_->GetLabel() != s) readout_->SetLabel(s);
         return;
     }
-    if (readout_ && readout_->GetLabel() != t) readout_->SetLabel(t);
+    if (readout_ && readout_->GetLabel() != t) {
+        readout_->SetLabel(t);
+    }
     if (slider_) a11y::setValue(slider_, t);
 }
 
@@ -275,12 +304,70 @@ bool ParamControl::mayAnnounce() const {
 
 void ParamControl::send(float v) { ctx_.sendFloat(address_, v); }
 
+bool ParamControl::refused() {
+    if (!ctx_.refuseChange || !ctx_.refuseChange()) return false;
+    // Put the control back to what TotalMix FX shows.
+    if (check_) check_->SetValue(value_ >= 0.5f);
+    if (toggle_) toggle_->SetValue(value_ >= 0.5f);
+    if (slider_) setSliderQuietly(positionFromValue(value_));
+    if (spin_) spin_->SetValue(static_cast<int>(std::lround(value_)));
+    updateReadout();
+    return true;
+}
+
 void ParamControl::onLocalSlider() {
+    if (refused()) return;
     localMs_ = nowMs();
     valFresh_ = false;
     value_ = valueFromPosition(slider_->GetValue());
     send(value_);
     updateReadout();
+}
+
+bool ParamControl::onSliderKey(const wxKeyEvent& e) {
+#ifdef __WXMSW__
+    // JAWS spoke the previous value when the trackbar moved, though the value it was given was
+    // the new one (and drawing the text beside it first did not help). So the keys the trackbar
+    // would handle are handled here: the slider moves silently and the app says the new value.
+    if (e.GetModifiers() != wxMOD_NONE) return false;
+    const int lo = slider_->GetMin(), hi = slider_->GetMax();
+    const int native = static_cast<int>(::SendMessageW(static_cast<HWND>(slider_->GetHWND()), TBM_GETPOS, 0, 0));
+    int target = native;  // in the trackbar's own numbering: Up, Left and Page Up lower it
+    switch (e.GetKeyCode()) {
+        case WXK_UP: case WXK_LEFT: case WXK_NUMPAD_UP: case WXK_NUMPAD_LEFT: target -= slider_->GetLineSize(); break;
+        case WXK_DOWN: case WXK_RIGHT: case WXK_NUMPAD_DOWN: case WXK_NUMPAD_RIGHT: target += slider_->GetLineSize(); break;
+        case WXK_PAGEUP: case WXK_NUMPAD_PAGEUP: target -= slider_->GetPageSize(); break;
+        case WXK_PAGEDOWN: case WXK_NUMPAD_PAGEDOWN: target += slider_->GetPageSize(); break;
+        case WXK_HOME: case WXK_NUMPAD_HOME: target = lo; break;
+        case WXK_END: case WXK_NUMPAD_END: target = hi; break;
+        default: return false;
+    }
+    target = std::clamp(target, lo, hi);
+    if (target == native) return true;  // at the end already: nothing changes, nothing is said
+    if (refused()) return true;
+    const int pos = slider_->HasFlag(wxSL_INVERSE) ? hi + lo - target : target;
+    setSliderQuietly(pos);
+    onLocalSlider();
+    a11y::announce(slider_, displayText());
+    return true;
+#else
+    (void)e;
+    return false;
+#endif
+}
+
+void ParamControl::setSliderQuietly(int pos) {
+#ifdef __WXMSW__
+    // wxSlider::SetValue sends TBM_SETPOS with redraw, and the trackbar then tells screen readers
+    // its value changed, so JAWS spoke a bare value ("-6.0 dB") whenever TotalMix FX moved a
+    // focused fader, e.g. on a bank change. Without redraw it says nothing (checked with a
+    // WinEvent hook); this app announces changes from TotalMix FX itself, with the name.
+    const int native = slider_->HasFlag(wxSL_INVERSE) ? slider_->GetMax() + slider_->GetMin() - pos : pos;
+    ::SendMessageW(static_cast<HWND>(slider_->GetHWND()), TBM_SETPOS, FALSE, native);
+    slider_->Refresh();
+#else
+    slider_->SetValue(pos);
+#endif
 }
 
 void ParamControl::onValue(float v) {
@@ -307,7 +394,7 @@ void ParamControl::onValue(float v) {
         if (!echo) {
             const int p = positionFromValue(v);
             changed = p != slider_->GetValue();
-            slider_->SetValue(p);
+            if (changed) setSliderQuietly(p);
         }
     } else if (spin_) {
         if (!echo) {
@@ -354,9 +441,10 @@ void ParamControl::onText(const std::string& t) {
         }
         return;
     }
-    if (s == valText_ && valFresh_) return;
+    if (s == valText_ && valFresh_ && (!slider_ || slider_->GetValue() == valPos_)) return;
     valText_ = s;
     valFresh_ = true;
+    if (slider_) valPos_ = slider_->GetValue();
     updateReadout();
     if (s.empty()) return;
     if (echoing()) {

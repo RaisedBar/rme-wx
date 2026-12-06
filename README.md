@@ -20,9 +20,13 @@ MSBuild integration (`vcpkg integrate install`, already done on this machine). F
 folder, in a Command Prompt, run:
 
 ```
-vcpkg install wxwidgets:x64-windows --x-install-root=%CD%\vcpkg_installed
+vcpkg install "wxwidgets[webview]:x64-windows" --x-install-root=%CD%\vcpkg_installed
 vcpkg integrate install
 ```
+
+The `webview` feature is for F1 help, which shows its page in a web view (Microsoft Edge WebView2) so
+screen readers can use browse mode. The build copies `WebView2Loader.dll` next to the exe. Without
+the WebView2 runtime, help appears in a read-only text box instead.
 
 Don't install wxWidgets into vcpkg's shared `installed\` folder. The MSBuild integration applies to
 every project on the computer and links all of the libraries there, so projects that build their own
@@ -43,7 +47,7 @@ presets turn vcpkg manifest mode off.
 | Project | Contents |
 |---|---|
 | `src/core` (static lib, no GUI) | `Osc` (OSC 1.0 messages and bundles), `UdpSocket` (non-blocking UDP, polled), `Scale` (RME fader and frequency curves, value text), `Params` (the RME OSC table), `Link` (is TotalMix sending / answering?), `PortCheck` (which program holds a UDP port), `VoiceCommand` (voice command language and parser), `CommandSequencer` (runs a voice command across TotalMix's pages) |
-| `src/app` | Main frame, `MixerPanel` (page 1), `PagePanel` (pages 2 to 4, built from the table), `BusSelector`, `ParamControls`, settings, accessibility layer |
+| `src/app` | Main frame, `MixerPanel` (page 1), `PagePanel` (pages 2 to 4, and the Control Room and Global tabs, built from the table), `BusSelector`, `ParamControls`, settings, accessibility layer |
 | `tests` | Core tests: OSC encoding, bundles, malformed packets, scales, table, UDP loopback |
 | `tools` | `a11y-audit.ps1`: checks that every control in the running app has an MSAA and UIA name |
 
@@ -65,19 +69,38 @@ delay (`debounceSeconds`).
 ## How it works
 
 TotalMix FX's OSC is page based, in the style of a Mackie controller. TotalMix sends data for only
-one page at a time, so each page is a tab here:
+one page at a time, so each page is a tab here. Alt+1 to Alt+6 go to the tabs:
 
-| Tab (Alt+1 to 4) | OSC page | Contents |
-|---|---|---|
-| TotalMix | `/1/` | Row (Inputs / Playbacks / Outputs), navigation, a bank of channel strips, Control Room, Global |
-| Channel Settings | `/2/` | One channel: fader, settings (gain, 48V, phase, width, FX send, ...), low cut, EQ, dynamics, auto level |
-| FX and Snapshots | `/3/` | Reverb, echo, snapshots 1 to 8, mute / solo / fader groups, recorder (DURec), undo / redo |
-| Room EQ | `/4/` | One output: delay, volume correction, 9 bands. TotalMix switches to the Outputs row. |
+1. **Mixer** (OSC page `/1/`): the row (Inputs / Playbacks / Outputs), navigation and a bank of
+   channel strips.
+2. **Channel Settings** (`/2/`): one channel's fader, settings (gain, 48V, phase, width, FX send,
+   ...), low cut, EQ, dynamics and auto level.
+3. **FX and Snapshots** (`/3/`): reverb, echo, snapshots 1 to 8, mute / solo / fader groups, the
+   recorder (DURec), undo / redo.
+4. **Room EQ** (`/4/`): one output's delay, volume correction and 9 bands. TotalMix switches to the
+   Outputs row.
+5. **Control Room** (part of `/1/`): main out volume, dim, recall, mono, speaker B, speaker B
+   linked, mute FX, external in and talkback.
+6. **Global** (part of `/1/`): global mute, global solo and trim gains.
 
-Changing tabs sends `/1` to `/4`, and TotalMix FX re-sends the whole page. F5 refreshes the current page.
+Changing tabs sends `/1` to `/4`; the Control Room and Global tabs send `/1`. TotalMix FX then
+re-sends the whole page. F5 refreshes the current page.
+
+On every tab, Tab and Shift+Tab stay within the page: Tab from the last control goes back to the
+first. Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+Page Down and Ctrl+Page Up) change the tab.
+
+Alt+2 on a Mixer strip opens that channel in Channel Settings, with the focus on its Volume; the
+strip's Settings button does the same. Alt+1 goes back to the control you were on in the Mixer.
+Otherwise the Mixer tab starts on the first channel's Volume.
+
+The screen reader hears the tab's name first when the tab changes, then the channel and the
+control: "Mixer, AN 1, Volume slider" or "Channel Settings, AN 1, Volume slider". JAWS says the
+label of a group box before the control in it, so on the Mixer the tab's name goes into the strip's
+label ("Mixer, AN 1") until the focus leaves the strip.
 
 The Mixer tab looks like TotalMix FX. The row selector and bank navigation are at the top. The channel
-strips run left to right, and Control Room is on the right. Each strip shows, top to bottom:
+strips run left to right. TotalMix FX's Control Room and Global sections have tabs of their own, so
+Tab goes from the last strip's last control back to the row selector. Each strip shows, top to bottom:
 
 - gain and 48V (Inputs row only)
 - pan
@@ -102,10 +125,17 @@ the app learns the names when it connects:
    with the same strip as before.
 3. It selects each submix in turn up to the last output, then selects the original one again.
 
-This takes up to a minute and is not spoken, apart from the result. **Mixer > Learn Submix Names**
-does it again, e.g. after renaming outputs or changing channels in TotalMix FX. Until then, the list
-holds only the submix shown, and **Bank start** is unavailable. TotalMix FX shortens submix names to 11
-characters. A submix chosen in TotalMix FX itself is spoken ("Submix Phones 1/2").
+This takes a minute or more. The app says when it starts and when it has finished, and refuses
+changes in between, because they would land on whatever channel the scan is showing. Until then, the
+list holds only the submix shown, and **Bank start** is unavailable.
+
+What it learns is saved in `settings.xml`, so the next start does not scan. It checks the saved names
+instead, in about half a second: the submix shown, and every channel of the bank shown, must be among
+them, and no submix number may be past the outputs. If they are not, the app says so and scans again.
+Rename Channel in this app updates the saved names. **Mixer > Learn Submix Names** scans again, e.g.
+after renaming outputs or changing channels in TotalMix FX that the check would not notice. TotalMix
+FX shortens submix names to 11 characters. A submix chosen in TotalMix FX itself is spoken ("Submix
+Phones 1/2").
 
 **Bank start** goes up to the highest channel number known to exist on the row: the number of strips
 at first (a stereo strip uses two numbers, so there are at least that many), or the exact last channel
@@ -120,6 +150,25 @@ once Voice > Learn Channel Names has run.
   "AN 1 Mute". Each strip is also a group named after the channel. On pages 2 to 4 the group boxes give
   the context, and names are just the parameter ("Band 1 gain").
 - A slider's accessible value is text, not a position: "-5.5 dB", "L20", "Bell", "1.25 kHz".
+  - **JAWS needs a settings file to read this text.** JAWS reads Windows sliders itself and speaks
+    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (next to the
+    program in the Windows zip, and in the `jaws` folder of the source) tells JAWS to use the app's
+    text for sliders in TotalMix Access only. Copy it to your JAWS user settings folder, for example
+    `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, using your JAWS version and language. If
+    a `TotalMixAccess.jcf` is already there, add its two lines to that file instead. Then switch away
+    from TotalMix Access and back. Tested with JAWS 2027 on Windows 11.
+  - **JAWS also needs a keyboard file for the bank keys.** In JAWS, Ctrl+Left and Ctrl+Right read
+    the previous or next word, so JAWS speaks the slider's value before the app announces the new
+    bank. `TotalMixAccess.jkm`, next to `TotalMixAccess.jcf`, makes JAWS pass those two keys straight
+    to TotalMix Access, in this app only. Copy it to the same folder. If a `TotalMixAccess.jkm` is
+    already there, add its lines under `[Common Keys]` in that file instead.
+  - **And a script for the faders.** On Up / Down Arrow, JAWS speaks a slider from what it saw
+    last, so it said the value from before the key press. The app moves its sliders silently on
+    those keys and announces the new value itself. `TotalMixAccess.jsb` (compiled from
+    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value, and makes JAWSKey+Q
+    say that the TotalMix Access scripts are loaded. Copy both to the same folder. If you already
+    have scripts for TotalMix Access, add the functions in
+    `TotalMixAccess.jss` to yours and compile them with the JAWS Script Manager.
   - Faders move in 0.5 dB steps with Up / Down and 3 dB with Page Up / Page Down. Up is louder.
   - Fader, pan, frequency and type values are computed locally with RME's formulas. They are then
     replaced by TotalMix's own display string (the `...Val` messages).
@@ -136,7 +185,8 @@ once Voice > Learn Channel Names has run.
 - On the Mixer tab, Alt+Up / Alt+Down move to the previous / next row (Inputs, Playbacks, Outputs),
   and the new row is spoken. Ctrl+Shift+I / P / O jump to a row directly.
 - Ctrl+1 to Ctrl+8 move to the first control (normally the fader) of strip 1 to 8 in the bank shown,
-  from any tab. Ctrl+Shift+S moves to the Submix list.
+  from any tab. Ctrl+Left and Ctrl+Right go to the previous and next bank. Ctrl+Shift+S moves to
+  the Submix list.
 - Ctrl+Shift+L speaks the level of the strip with the focus, or of the channel on Channel Settings.
   Levels are never announced on their own.
 - Mixer > Check for Noise finds channels that make noise (hum, hiss, buzz) while nothing is playing.
@@ -160,7 +210,12 @@ once Voice > Learn Channel Names has run.
 - Connection problems and results go to the status bar and the OSC log, and are also spoken. These
   include: port in use, no reply from TotalMix FX (with the cause and what to do; see below), receiving
   data, and data stopping.
-- Ctrl+K checks the connection. Every function is reachable from the keyboard; F1 lists the shortcuts.
+- Ctrl+K checks the connection. Every function is reachable from the keyboard; Shift+F1 lists the
+  shortcuts.
+- F1 gives help on the control with the focus: what it does in TotalMix FX, its current value, how to
+  change it from the keyboard and its OSC address, then the group and the tab it is on. The help is a
+  web page, so a screen reader's browse mode, headings and lists work in it. Escape closes it, and
+  Shift+F1 moves on to the shortcut list. Without the WebView2 runtime it is a read-only text box.
 
 ### When TotalMix FX does not answer
 

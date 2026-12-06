@@ -7,12 +7,14 @@
 #include <wx/filename.h>
 #include <wx/msgdlg.h>
 #include <wx/numdlg.h>
+#include <wx/radiobut.h>
 #include <wx/utils.h>
 
 #include <fstream>
 #include <sstream>
 
 #include "Accessibility.h"
+#include "ContextHelp.h"
 #include "MixerPanel.h"
 #include "NoiseCheckDialog.h"
 #include "OscSettingsDialog.h"
@@ -25,6 +27,44 @@
 #include "Workspace.h"
 
 namespace {
+
+// The controls Tab stops at inside `w`, in tab order. A radio button group is one stop: the
+// selected button.
+void collectTabStops(wxWindow* w, std::vector<wxWindow*>& out) {
+    for (wxWindow* c : w->GetChildren()) {
+        if (!c->IsShown() || !c->IsEnabled() || c->IsTopLevel()) continue;
+        if (!c->GetChildren().empty()) {
+            collectTabStops(c, out);
+            continue;
+        }
+        if (!c->CanAcceptFocusFromKeyboard()) continue;
+        if (auto* radio = dynamic_cast<wxRadioButton*>(c); radio && !radio->GetValue()) continue;
+        out.push_back(c);
+    }
+}
+
+// Tab from a page's last control goes to its first, and Shift+Tab from its first to its last,
+// instead of leaving the page. Ctrl+Tab still changes the page.
+void keepTabInPage(wxWindow* page) {
+    page->Bind(wxEVT_CHAR_HOOK, [page](wxKeyEvent& e) {
+        e.Skip();
+        if (e.GetKeyCode() != WXK_TAB || e.ControlDown() || e.AltDown() || e.MetaDown()) return;
+        std::vector<wxWindow*> stops;
+        collectTabStops(page, stops);
+        if (stops.size() < 2) return;
+        wxWindow* focus = wxWindow::FindFocus();
+        const bool back = e.ShiftDown();
+        wxWindow* edge = back ? stops.front() : stops.back();
+        for (wxWindow* w = focus; w && w != page; w = w->GetParent()) {
+            if (w != edge) continue;
+            wxWindow* target = back ? stops.back() : stops.front();
+            target->SetFocus();
+            e.Skip(false);
+            return;
+        }
+    });
+}
+
 enum {
     ID_Settings = wxID_HIGHEST + 1,
     ID_Check,
@@ -47,10 +87,11 @@ enum {
     ID_Strip1,
     ID_Strip8 = ID_Strip1 + 7,
     ID_Page1,
-    ID_Page4 = ID_Page1 + 3,
+    ID_Page6 = ID_Page1 + 5,
     ID_ShowLog,
     ID_ClearLog,
     ID_Shortcuts,
+    ID_ContextHelp,
     ID_VoiceToggle,
     ID_VoiceLearn,
     ID_VoiceSettings,
@@ -59,7 +100,12 @@ enum {
 constexpr int64_t kVoiceQuietMs = 1000;  // after a voice command, while TotalMix re-sends the page
 const char* kAppTitle = "TotalMix Access";
 constexpr int64_t kQuietMs = 1500;
-const char* const kPageNames[4] = {"Mixer", "Channel Settings", "FX and Snapshots", "Room EQ"};
+// Notebook tabs. The first four are TotalMix FX's OSC pages 1 to 4; Control Room and Global
+// are parts of OSC page 1 with tabs of their own.
+constexpr int kTabCount = 6;
+const char* const kTabNames[kTabCount] = {"Mixer", "Channel Settings", "FX and Snapshots", "Room EQ", "Control Room", "Global"};
+constexpr int kTabControlRoom = 5;
+constexpr int kTabGlobal = 6;
 
 int64_t nowMs() { return wxGetLocalTimeMillis().GetValue(); }
 
@@ -96,7 +142,7 @@ wxString totalMixFolder() {
 }  // namespace
 
 MainFrame::MainFrame()
-    : wxFrame(nullptr, wxID_ANY, kAppTitle, wxDefaultPosition, wxSize(1280, 860)), announcer_(this),
+    : wxFrame(nullptr, wxID_ANY, kAppTitle, wxDefaultPosition, wxSize(1280, 860)), announcer_(this), appAnnouncer_(this),
       timer_(this),
       seq_([this](const rme::OscMessage& m) { send(m); }) {
     {
@@ -110,13 +156,26 @@ MainFrame::MainFrame()
     wxString error;
     firstRun_ = !SettingsStore::load(settings_, error);
     announcer_.setDelayMs(static_cast<int>(settings_.announceDebounceSeconds * 1000.0 + 0.5));
+    appAnnouncer_.setDelayMs(kAppAnnounceMs);
 
-    ctx_.send = [this](const rme::OscMessage& m) { send(m); };
+    ctx_.refuseChange = [this]() {
+        if (!seq_.busy()) return false;
+        announceStatus("Not changed: the app is still working through TotalMix FX, for example learning "
+                       "submix names. Try again when it says it has finished.",
+                       true);
+        return true;
+    };
+    ctx_.send = [this](const rme::OscMessage& m) {
+        if (ctx_.refuseChange()) return;
+        send(m);
+    };
     ctx_.log = [this](const wxString& s) { appendLog(s); };
     ctx_.announceChange = [this](const wxString& key, const wxString& text) {
         // A voice command walks TotalMix FX through pages and channels; only its result is spoken.
         if (seq_.busy() || nowMs() < voiceQuietUntil_) return;
-        announcer_.post(key, text);
+        // Changes from TotalMix FX are keyed by OSC address ("/1/mastervolume") and wait until a
+        // knob has settled; the app's own news (bank, row, submix) only until its names have arrived.
+        (key.StartsWith("/") ? announcer_ : appAnnouncer_).post(key, text);
     };
     ctx_.announceStatus = [this](const wxString& text, bool problem) { announceStatus(text, problem); };
     ctx_.beginQuiet = [this]() { quietUntil_ = nowMs() + kQuietMs; };
@@ -129,17 +188,34 @@ MainFrame::MainFrame()
     book_ = new wxNotebook(splitter_, wxID_ANY);
     a11y::setName(book_, "Pages");
     mixer_ = new MixerPanel(book_, ctx_, settings_.bankSize);
-    book_->AddPage(mixer_, kPageNames[0], true);
+    book_->AddPage(mixer_, kTabNames[0], true);
     for (int p = 2; p <= 4; ++p) {
         pages_[p - 2] = new PagePanel(book_, ctx_, p);
-        book_->AddPage(pages_[p - 2], kPageNames[p - 1]);
+        book_->AddPage(pages_[p - 2], kTabNames[p - 1]);
     }
+    controlRoom_ = new PagePanel(book_, ctx_, 1, "Control Room");
+    book_->AddPage(controlRoom_, kTabNames[kTabControlRoom - 1]);
+    global_ = new PagePanel(book_, ctx_, 1, "Global");
+    book_->AddPage(global_, kTabNames[kTabGlobal - 1]);
+    for (size_t i = 0; i < book_->GetPageCount(); ++i) keepTabInPage(book_->GetPage(i));
     mixer_->onOpenSettings = [this](int strip, const wxString& name) {
         // setOffsetInBank selects the page 2 channel relative to the page 1 bank start.
         ctx_.sendFloat(rme::kSetOffsetInBank, static_cast<float>(strip));
-        showPage(2);
-        announcer_.post("page", "Channel Settings, " + name);
+        showPage(2, true, name);
     };
+    // Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Down and Ctrl+Page Up change the tab through showPage,
+    // so the tab's name is said first, as with Alt+1 to Alt+6.
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& e) {
+        const int key = e.GetKeyCode();
+        const bool tabKey = key == WXK_TAB && !e.AltDown();
+        const bool pageKey = (key == WXK_PAGEDOWN || key == WXK_PAGEUP) && !e.ShiftDown() && !e.AltDown();
+        if (!e.ControlDown() || e.MetaDown() || !(tabKey || pageKey)) {
+            e.Skip();
+            return;
+        }
+        const bool back = tabKey ? e.ShiftDown() : key == WXK_PAGEUP;
+        showPage((tab() - 1 + (back ? kTabCount - 1 : 1)) % kTabCount + 1, true);
+    });
     book_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
         onPageChanged();
         e.Skip();
@@ -150,6 +226,15 @@ MainFrame::MainFrame()
     log_->SetFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE));
     a11y::setName(log_, "OSC log");
     splitter_->SplitHorizontally(book_, log_, -FromDIP(130));
+    help::set(book_, "Tabs",
+              "The app's six tabs, in the order of TotalMix FX's own layout: Mixer, Channel Settings, FX and "
+              "Snapshots, Room EQ, Control Room and Global. Left and Right Arrow choose a tab here; Alt+1 to Alt+6 "
+              "go to a tab from anywhere, and Ctrl+Tab and Ctrl+Shift+Tab move to the next and previous tab. Tab "
+              "moves through the controls of the tab shown and wraps round at the end.");
+    help::set(log_, "OSC log",
+              "What the app sends to TotalMix FX (lines starting with >) and receives from it (<), and other events, "
+              "newest last. The View menu chooses what is logged. It helps when something does not work: check that "
+              "messages arrive from TotalMix FX.");
 
     CreateStatusBar(4);
     int widths[] = {-3, -2, -1, -2};
@@ -159,8 +244,8 @@ MainFrame::MainFrame()
     if (!error.empty()) appendLog(error);
     Bind(wxEVT_TIMER, &MainFrame::onTimer, this, timer_.GetId());
     timer_.Start(20);
-    appendLog("TotalMix Access ready. TotalMix > OSC Settings (Ctrl+M) sets the connection; Help > Keyboard "
-              "Shortcuts (F1) lists the shortcuts.");
+    appendLog("TotalMix Access ready. TotalMix > OSC Settings (Ctrl+M) sets the connection; F1 gives help on "
+              "the control with the focus, and Shift+F1 lists the keyboard shortcuts.");
     openConnection();
     updateVoiceStatus();
     if (settings_.voiceEnabled) CallAfter([this]() { startVoice(); });
@@ -194,8 +279,8 @@ void MainFrame::buildMenu() {
     mix->Append(ID_RowPrev, "Previous &Row\tAlt+Up");
     mix->Append(ID_RowNext, "Next Ro&w\tAlt+Down");
     mix->AppendSeparator();
-    mix->Append(ID_BankPrev, "Previous &Bank\tCtrl+Shift+Left");
-    mix->Append(ID_BankNext, "&Next Bank\tCtrl+Shift+Right");
+    mix->Append(ID_BankPrev, "Previous &Bank\tCtrl+Left");
+    mix->Append(ID_BankNext, "&Next Bank\tCtrl+Right");
     mix->Append(ID_TrackPrev, "Previous &Channel\tAlt+Shift+Left");
     mix->Append(ID_TrackNext, "Next C&hannel\tAlt+Shift+Right");
     mix->AppendSeparator();
@@ -217,14 +302,15 @@ void MainFrame::buildMenu() {
     voice->Append(ID_VoiceSettings, "Voice &Settings...");
 
     auto* view = new wxMenu;
-    for (int p = 1; p <= 4; ++p)
-        view->Append(ID_Page1 + p - 1, wxString::Format("&%d %s\tAlt+%d", p, kPageNames[p - 1], p));
+    for (int p = 1; p <= kTabCount; ++p)
+        view->Append(ID_Page1 + p - 1, wxString::Format("&%d %s\tAlt+%d", p, kTabNames[p - 1], p));
     view->AppendSeparator();
     view->AppendCheckItem(ID_ShowLog, "OSC &Log")->Check(true);
     view->Append(ID_ClearLog, "&Clear Log");
 
     auto* help = new wxMenu;
-    help->Append(ID_Shortcuts, "&Keyboard Shortcuts\tF1");
+    help->Append(ID_ContextHelp, "&Help for the Current Item\tF1");
+    help->Append(ID_Shortcuts, "&Keyboard Shortcuts\tShift+F1");
     help->Append(ID_VoiceCommands, "&Voice Commands");
     help->Append(wxID_ABOUT, "&About");
 
@@ -242,28 +328,30 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkConnection(); }, ID_Check);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         refreshPage();
-        announceStatus("Refreshing " + wxString(kPageNames[currentPage() - 1]), false);
+        announceStatus("Refreshing " + wxString(kTabNames[tab() - 1]), false);
     }, ID_Refresh);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { loadQuickWorkspace(); }, ID_QuickWorkspace);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
-        ensureMixer();
+        // The row is said after the tab's name, as one announcement: a focus speech for the tab
+        // would be cut off by it.
+        const bool changed = ensureMixer(false);
         const int row = e.GetId() - ID_RowInputs;
         mixer_->selectRow(row);
-        announcer_.post("row", BusSelector::rowName(row) + " row");
+        appAnnouncer_.post("row", (changed ? "Mixer, " : "") + BusSelector::rowName(row) + " row");
     }, ID_RowInputs, ID_RowOutputs);
     // Alt+Up / Alt+Down: Inputs <-> Playbacks <-> Outputs, only while the Mixer tab is shown.
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
-        if (currentPage() != 1) {
-            announcer_.post("row", "Alt+Up and Alt+Down change the row on the Mixer tab");
+        if (tab() != 1) {
+            appAnnouncer_.post("row", "Alt+Up and Alt+Down change the row on the Mixer tab");
             return;
         }
         const int row = std::clamp(mixer_->row() + (e.GetId() == ID_RowNext ? 1 : -1), 0, 2);
         if (row == mixer_->row()) {
-            announcer_.post("row", BusSelector::rowName(row) + (row == 0 ? " row, first" : " row, last"));
+            appAnnouncer_.post("row", BusSelector::rowName(row) + (row == 0 ? " row, first" : " row, last"));
             return;
         }
         mixer_->selectRow(row);
-        announcer_.post("row", BusSelector::rowName(row) + " row");
+        appAnnouncer_.post("row", BusSelector::rowName(row) + " row");
     }, ID_RowPrev, ID_RowNext);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         ensureMixer();
@@ -277,17 +365,25 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkNoise(); }, ID_CheckNoise);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { renameChannel(); }, ID_RenameChannel);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
-        ensureMixer();
-        mixer_->focusSubmix();
+        // Tell the Mixer where the focus goes before showing it, so it moves only once.
+        mixer_->rememberFocus(mixer_->submixControl());
+        if (!ensureMixer()) mixer_->focusSubmix();
     }, ID_GoSubmix);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
-        ensureMixer();
         const int n = e.GetId() - ID_Strip1 + 1;
-        if (!mixer_->focusStrip(n))
+        wxWindow* target = mixer_->stripControl(n);
+        if (target) mixer_->rememberFocus(target);
+        if (!ensureMixer() && target) target->SetFocus();
+        if (!target)
             announceStatus(wxString::Format("There is no strip %d: the bank has %d. TotalMix > OSC Settings (Ctrl+M) "
                                             "sets the faders per bank.", n, mixer_->bankSize()), false);
     }, ID_Strip1, ID_Strip8);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& e) { showPage(e.GetId() - ID_Page1 + 1); }, ID_Page1, ID_Page4);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
+        const int t = e.GetId() - ID_Page1 + 1;
+        // Alt+2 on a Mixer strip opens that channel's settings; Alt+1 then comes back to it.
+        if (t == 2 && tab() == 1 && mixer_->openFocusedSettings()) return;
+        showPage(t, true);
+    }, ID_Page1, ID_Page6);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         if (e.IsChecked() && !splitter_->IsSplit())
             splitter_->SplitHorizontally(book_, log_, -FromDIP(130));
@@ -296,6 +392,10 @@ void MainFrame::buildMenu() {
     }, ID_ShowLog);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { log_->Clear(); }, ID_ClearLog);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { showShortcuts(); }, ID_Shortcuts);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        wxWindow* focus = wxWindow::FindFocus();
+        help::show(focus ? focus : this, this, [this] { showShortcuts(); });
+    }, ID_ContextHelp);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { setVoiceEnabled(!(voice_ && voice_->running())); }, ID_VoiceToggle);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnChannelNames(); }, ID_VoiceLearn);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { showVoiceSettings(); }, ID_VoiceSettings);
@@ -313,11 +413,17 @@ void MainFrame::buildMenu() {
 
 void MainFrame::showShortcuts() {
     wxMessageBox(
+        "Help:\n"
+        "  F1  help for the control with the focus\n"
+        "  Shift+F1  this list\n"
+        "\n"
         "Pages:\n"
-        "  Alt+1  Mixer\n"
-        "  Alt+2  Channel Settings\n"
+        "  Alt+1  Mixer (back to the control you were on)\n"
+        "  Alt+2  Channel Settings (on a Mixer strip: that channel)\n"
         "  Alt+3  FX and Snapshots\n"
         "  Alt+4  Room EQ\n"
+        "  Alt+5  Control Room\n"
+        "  Alt+6  Global\n"
         "  Ctrl+Tab / Ctrl+Shift+Tab  next / previous page\n"
         "\n"
         "Mixer:\n"
@@ -325,7 +431,7 @@ void MainFrame::showShortcuts() {
         "  Ctrl+Shift+S  go to the Submix list\n"
         "  Ctrl+Shift+I / P / O  Inputs / Playbacks / Outputs row\n"
         "  Alt+Up / Alt+Down  previous / next row\n"
-        "  Ctrl+Shift+Left / Right  previous / next bank\n"
+        "  Ctrl+Left / Right  previous / next bank\n"
         "  Alt+Shift+Left / Right  previous / next channel\n"
         "  Ctrl+Shift+L  speak the level of the channel strip with the focus\n"
         "  Mixer > Learn Submix Names  names the entries of the Submix list (also done on connecting)\n"
@@ -343,22 +449,54 @@ void MainFrame::showShortcuts() {
         "Keyboard Shortcuts", wxOK | wxICON_INFORMATION, this);
 }
 
-int MainFrame::currentPage() const {
+int MainFrame::tab() const {
     const int sel = book_->GetSelection();
     return sel == wxNOT_FOUND ? 1 : sel + 1;
 }
 
-void MainFrame::showPage(int page) {
-    if (page < 1 || page > 4) return;
-    if (currentPage() != page) book_->SetSelection(static_cast<size_t>(page - 1));  // sends the page change
-    if (page == 1)
-        mixer_->takeFocus();
-    else
-        pages_[page - 2]->takeFocus();
+int MainFrame::currentPage() const {
+    const int t = tab();
+    return t <= 4 ? t : 1;  // Control Room and Global are on OSC page 1
 }
 
-void MainFrame::ensureMixer() {
-    if (currentPage() != 1) showPage(1);
+void MainFrame::showPage(int t, bool sayTab, const wxString& channel) {
+    if (t < 1 || t > kTabCount) return;
+    wxWindow* before = wxWindow::FindFocus();
+    if (tab() == 1 && t != 1) mixer_->rememberFocus();  // Alt+1 comes back to it
+    // The screen reader says only the control the focus moves to. Put the tab's name in front of
+    // that control's name while it takes the focus, so the focus speech says the tab first. Set
+    // before SetSelection, which already moves the focus into the page.
+    // Channel Settings and Room EQ are about one channel: say which ("Channel Settings, AN 1").
+    wxString label = kTabNames[t - 1];
+    if (t == 2 || t == 4) {
+        const wxString name = channel.empty() ? pages_[t - 2]->channelName() : channel;
+        if (!name.empty()) label += ", " + name;
+    }
+    const bool prefixed = sayTab && a11y::prefixNextFocus(label, 700);
+    if (tab() != t) book_->SetSelection(static_cast<size_t>(t - 1));  // sends the page change
+    if (t == 1)
+        mixer_->takeFocus();
+    else if (t == kTabControlRoom)
+        controlRoom_->takeFocus();
+    else if (t == kTabGlobal)
+        global_->takeFocus();
+    else
+        pages_[t - 2]->takeFocus();
+    wxWindow* after = wxWindow::FindFocus();
+    // When the focus goes into a group box (a Mixer strip), JAWS says the box's label first, so the
+    // tab's name goes into that label ("Mixer, AN 1").
+    if (prefixed && after != before) a11y::prefixGroupEntered(before);
+    // No focus change (it was already there), or no prefix on this platform: announce it instead.
+    if (sayTab && (!prefixed || after == before)) {
+        if (prefixed) a11y::prefixNextFocus({}, 0);
+        appAnnouncer_.post("page", label + ", " + a11y::spokenText(after));
+    }
+}
+
+bool MainFrame::ensureMixer(bool sayTab) {
+    if (tab() == 1) return false;
+    showPage(1, sayTab);
+    return true;
 }
 
 void MainFrame::onPageChanged() {
@@ -474,7 +612,9 @@ void MainFrame::onTimer(wxTimerEvent&) {
         case rme::Link::Event::None: break;
     }
     checkRename(now);
-    if (const auto done = seq_.tick(now)) {
+    const auto done = seq_.tick(now);
+    if (const std::string notice = seq_.takeNotice(); !notice.empty()) announceStatus(wxString::FromUTF8(notice), false);
+    if (done) {
         voiceQuietUntil_ = now + kVoiceQuietMs;
         quietUntil_ = now + kQuietMs;
         if (done->ok && seq_.noiseVersion() != noiseShown_) {
@@ -495,12 +635,13 @@ void MainFrame::onTimer(wxTimerEvent&) {
         const int limits[3] = {seq_.channelLimit(rme::voice::Bus::Input), seq_.channelLimit(rme::voice::Bus::Playback),
                                seq_.channelLimit(rme::voice::Bus::Output)};
         mixer_->setChannelLimits(limits);
-        if (seq_.submixesVersion() != submixesShown_) {
-            submixesShown_ = seq_.submixesVersion();
-            std::vector<std::pair<int, wxString>> list;
-            for (const auto& s : seq_.submixes()) list.emplace_back(s.index, wxString::FromUTF8(s.name));
-            mixer_->setSubmixes(list);
-        }
+    }
+    if (seq_.submixesVersion() != submixesShown_) {  // after a scan, or a rename in the app
+        submixesShown_ = seq_.submixesVersion();
+        std::vector<std::pair<int, wxString>> list;
+        for (const auto& s : seq_.submixes()) list.emplace_back(s.index, wxString::FromUTF8(s.name));
+        mixer_->setSubmixes(list);
+        saveLayout();
     }
     if (voice_ && voice_->running() && ++voiceNamesTick_ >= 50) {  // about once a second
         voiceNamesTick_ = 0;
@@ -673,7 +814,7 @@ void MainFrame::learnChannelNames() {
     announceStatus("Learning channel names from TotalMix FX. This can take a minute.", false);
 }
 
-void MainFrame::learnSubmixNames(bool automatic) {
+void MainFrame::learnSubmixNames() {
     if (!sock_.isOpen() || !sock_.hasDestination()) {
         announceStatus("Not connected: check TotalMix > OSC Settings", true);
         return;
@@ -683,8 +824,8 @@ void MainFrame::learnSubmixNames(bool automatic) {
         announceStatus(wxString::FromUTF8(err), true);
         return;
     }
-    // On connecting, only the result is spoken, after the connection message.
-    if (!automatic) announceStatus("Learning submix names from TotalMix FX", false);
+    // Said on connecting too: the mixer refuses changes until the scan has finished.
+    announceStatus("Learning submix names from TotalMix FX. Changes are paused until it finishes.", false);
 }
 
 void MainFrame::checkNoise() {
@@ -715,8 +856,33 @@ void MainFrame::checkNoise() {
 
 void MainFrame::learnSubmixNamesOnce() {
     // Names the entries of the Submix list when TotalMix FX first answers; Mixer > Learn
-    // Submix Names repeats it.
-    if (seq_.submixes().empty() && !seq_.busy()) learnSubmixNames(true);
+    // Submix Names repeats it. What the last scan learned is used instead if it still fits.
+    if (!seq_.submixes().empty() || seq_.busy()) return;
+    if (settings_.layout.empty()) {
+        learnSubmixNames();
+        return;
+    }
+    rme::voice::CommandSequencer::Layout saved;
+    for (const auto& [index, name] : settings_.layout.submixes) saved.submixes.push_back({index, name});
+    for (int b = 0; b < 3; ++b) {
+        saved.rowStrips[b] = settings_.layout.rowStrips[b];
+        saved.rowLast[b] = settings_.layout.rowLast[b];
+    }
+    std::string err;
+    if (!seq_.startLayoutCheck(saved, currentPage(), nowMs(), err)) announceStatus(wxString::FromUTF8(err), true);
+}
+
+void MainFrame::saveLayout() {
+    const auto l = seq_.layout();
+    Settings::Layout out;
+    for (const auto& s : l.submixes) out.submixes.emplace_back(s.index, s.name);
+    for (int b = 0; b < 3; ++b) {
+        out.rowStrips[b] = l.rowStrips[b];
+        out.rowLast[b] = l.rowLast[b];
+    }
+    settings_.layout = std::move(out);
+    wxString err;
+    if (!SettingsStore::save(settings_, err)) appendLog(err);
 }
 
 void MainFrame::showVoiceSettings() {
@@ -876,7 +1042,7 @@ void MainFrame::showSettings() {
 
 void MainFrame::speakLevels() {
     wxString text;
-    switch (currentPage()) {
+    switch (tab()) {
         case 1:
             text = mixer_->levelSummary(wxWindow::FindFocus());
             if (text.empty()) text = "Move to a channel strip to hear its level";
@@ -913,7 +1079,7 @@ void MainFrame::renameChannel() {
         return;
     }
     const int row = mixer_->row();
-    const int page = currentPage();
+    const int page = tab();
     wxWindow* const focus = wxWindow::FindFocus();
     const wxString rowName = BusSelector::rowName(row);
     wxString name;
@@ -1083,6 +1249,17 @@ void MainFrame::renameChannel() {
     voiceQuietUntil_ = quietUntil_;  // no "Inputs row" while the workspace loads
     ctx_.sendFloat(rme::kLoadQuickWorkspace, static_cast<float>(slot));
     seq_.renameLearned(bus, number, utf8);
+    if (!seq_.submixes().empty()) {
+        if (utf8.empty()) {
+            // TotalMix FX's default name is not known here: learn the names again at the next start.
+            settings_.layout = {};
+            wxString saveErr;
+            if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+        } else {
+            seq_.renameInLayout(bus, name.ToStdString(wxConvUTF8), utf8);
+            saveLayout();
+        }
+    }
     updateVoiceNames();
     PendingRename r;
     r.at = nowMs() + kRenameLoadMs;
@@ -1124,7 +1301,7 @@ void MainFrame::checkRename(int64_t now) {
     const PendingRename r = p;
     rename_.reset();
     std::vector<wxString> shown;
-    if (currentPage() == 2)
+    if (tab() == 2)
         shown.push_back(pages_[0]->channelName());
     else
         shown = mixer_->stripNames();
@@ -1135,7 +1312,7 @@ void MainFrame::checkRename(int64_t now) {
     };
     if (r.focus && r.focus->IsShownOnScreen())
         r.focus->SetFocus();
-    else if (currentPage() == 1)
+    else if (tab() == 1)
         mixer_->takeFocus();
     const bool sameRow = mixer_->row() == r.row;
     if (!r.newName.empty() && has(r.newName)) {

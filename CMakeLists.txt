@@ -71,6 +71,8 @@ set(APP_SOURCES
     src/app/PagePanel.cpp         src/app/PagePanel.h
     src/app/BusSelector.cpp       src/app/BusSelector.h
     src/app/ParamControls.cpp     src/app/ParamControls.h
+    src/app/ContextHelp.cpp       src/app/ContextHelp.h
+    src/app/HelpTexts.cpp
     src/app/OscSettingsDialog.cpp src/app/OscSettingsDialog.h
     src/app/SettingsStore.cpp     src/app/SettingsStore.h
     src/app/ChangeAnnouncer.cpp   src/app/ChangeAnnouncer.h
@@ -90,13 +92,23 @@ else()
 endif()
 
 add_executable(TotalMixAccess WIN32 MACOSX_BUNDLE ${APP_SOURCES})
-target_link_libraries(TotalMixAccess PRIVATE TotalMixCore wx::core wx::base wx::wxxml)
+target_link_libraries(TotalMixAccess PRIVATE TotalMixCore wx::core wx::base wx::wxxml wx::webview)
 target_compile_options(TotalMixAccess PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${TM_WARNINGS}>)
 
 if(WIN32)
     target_link_libraries(TotalMixAccess PRIVATE oleacc uiautomationcore winmm sapi)
     # The application manifest (DPI awareness, common controls v6) comes from wx/msw/wx.rc.
     target_link_options(TotalMixAccess PRIVATE /MANIFEST:NO)
+    # wxWebView's Edge backend (F1 help) loads WebView2Loader.dll at run time, so vcpkg's automatic
+    # DLL deployment does not copy it. Static triplets link the loader in instead.
+    set(TM_WEBVIEW2_LOADER_DIR "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    if(EXISTS "${TM_WEBVIEW2_LOADER_DIR}/bin/WebView2Loader.dll")
+        add_custom_command(TARGET TotalMixAccess POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${TM_WEBVIEW2_LOADER_DIR}/$<$<CONFIG:Debug>:debug/>bin/WebView2Loader.dll"
+                "$<TARGET_FILE_DIR:TotalMixAccess>"
+            COMMENT "Copying WebView2Loader.dll")
+    endif()
 elseif(APPLE)
     target_link_libraries(TotalMixAccess PRIVATE "-framework AppKit")
     set_target_properties(TotalMixAccess PROPERTIES
