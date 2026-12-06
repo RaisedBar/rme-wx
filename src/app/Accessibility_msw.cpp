@@ -36,14 +36,15 @@ namespace {
 struct FocusPrefix {
     wxString text;
     wxLongLong until = 0;
-    wxWindow* window = nullptr;  // the control that took it; null until one asks for its name
 };
 FocusPrefix& focusPrefix() {
     static FocusPrefix p;
     return p;
 }
 
-// The prefix for 'w', if it is the control that has (or takes) the pending prefix.
+// The prefix for 'w' while it has the focus and the prefix has not run out. Whichever control
+// has the focus gets it: changing the notebook tab may move the focus into the page before the
+// app moves it to the control it wants.
 wxString prefixFor(wxWindow* w) {
     FocusPrefix& p = focusPrefix();
     if (p.text.empty()) return {};
@@ -51,9 +52,7 @@ wxString prefixFor(wxWindow* w) {
         p = FocusPrefix();
         return {};
     }
-    if (w != wxWindow::FindFocus()) return {};
-    if (!p.window) p.window = w;
-    return p.window == w ? p.text : wxString();
+    return w == wxWindow::FindFocus() ? p.text : wxString();
 }
 
 // ---- wxAccessible override ------------------------------------------------------------

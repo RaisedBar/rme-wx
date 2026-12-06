@@ -137,6 +137,17 @@ once Voice > Learn Channel Names has run.
     `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, using your JAWS version and language. If
     a `TotalMixAccess.jcf` is already there, add its two lines to that file instead. Then switch away
     from TotalMix Access and back. Tested with JAWS 2027 on Windows 11.
+  - **JAWS also needs a keyboard file for the bank keys.** In JAWS, Ctrl+Left and Ctrl+Right read
+    the previous or next word, so JAWS speaks the slider's value before the app announces the new
+    bank. `TotalMixAccess.jkm`, next to `TotalMixAccess.jcf`, makes JAWS pass those two keys straight
+    to TotalMix Access, in this app only. Copy it to the same folder. If a `TotalMixAccess.jkm` is
+    already there, add its lines under `[Common Keys]` in that file instead.
+  - **And a script for the faders.** On Up / Down Arrow, JAWS speaks a slider from what it saw
+    last, so it said the value from before the key press. The app moves its sliders silently on
+    those keys and announces the new value itself. `TotalMixAccess.jsb` (compiled from
+    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value. Copy both to the same
+    folder. If you already have scripts for TotalMix Access, add the function in
+    `TotalMixAccess.jss` to yours and compile them with the JAWS Script Manager.
   - Faders move in 0.5 dB steps with Up / Down and 3 dB with Page Up / Page Down. Up is louder.
   - Fader, pan, frequency and type values are computed locally with RME's formulas. They are then
     replaced by TotalMix's own display string (the `...Val` messages).

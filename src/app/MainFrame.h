@@ -65,7 +65,7 @@ private:
     void showVoiceSettings();
     void showVoiceCommands();
     void learnChannelNames();
-    void learnSubmixNames(bool automatic = false);
+    void learnSubmixNames();
     void learnSubmixNamesOnce();
     void checkNoise();
     // Channel names for the parser: learned ones (with numbers) and the bank shown.

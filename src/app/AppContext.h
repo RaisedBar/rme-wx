@@ -42,6 +42,10 @@ struct AppContext {
     // then are not announced (except those marked Announce::Always).
     std::function<void()> beginQuiet;
     std::function<bool()> quiet;
+    // True while the app is walking TotalMix FX through banks and submixes (learning names,
+    // checking for noise): a change made then would land on whatever channel is shown. It has
+    // already told the user. 'send' refuses then too.
+    std::function<bool()> refuseChange;
 
     void sendFloat(const std::string& address, float v) {
         if (send) send(rme::OscMessage::withFloat(address, v));

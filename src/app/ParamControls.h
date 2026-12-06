@@ -63,10 +63,13 @@ private:
     void onText(const std::string& t);
     void onLocalSlider();
     void send(float v);
+    // True, after putting the control back, if the app refuses changes now (AppContext::refuseChange).
+    bool refused();
     int positionFromValue(float v) const;
     void setSliderQuietly(int pos);  // a move from TotalMix FX: no value change event
+    bool onSliderKey(const wxKeyEvent& e);  // true if it handled the key
     float valueFromPosition(int pos) const;
-    wxString localText() const;
+    wxString localText(int pos = -1) const;  // for the slider position given, or the current one
     wxString valDisplay() const;
     void updateReadout();
     bool echoing() const;

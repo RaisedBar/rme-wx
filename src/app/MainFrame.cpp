@@ -155,7 +155,17 @@ MainFrame::MainFrame()
     firstRun_ = !SettingsStore::load(settings_, error);
     announcer_.setDelayMs(static_cast<int>(settings_.announceDebounceSeconds * 1000.0 + 0.5));
 
-    ctx_.send = [this](const rme::OscMessage& m) { send(m); };
+    ctx_.refuseChange = [this]() {
+        if (!seq_.busy()) return false;
+        announceStatus("Not changed: the app is still working through TotalMix FX, for example learning "
+                       "submix names. Try again when it says it has finished.",
+                       true);
+        return true;
+    };
+    ctx_.send = [this](const rme::OscMessage& m) {
+        if (ctx_.refuseChange()) return;
+        send(m);
+    };
     ctx_.log = [this](const wxString& s) { appendLog(s); };
     ctx_.announceChange = [this](const wxString& key, const wxString& text) {
         // A voice command walks TotalMix FX through pages and channels; only its result is spoken.
@@ -408,12 +418,12 @@ int MainFrame::currentPage() const {
 
 void MainFrame::showPage(int t, bool sayTab) {
     if (t < 1 || t > kTabCount) return;
-    if (tab() != t) book_->SetSelection(static_cast<size_t>(t - 1));  // sends the page change
     // The screen reader says only the control the focus moves to. Put the tab's name in front of
     // that control's name while it takes the focus, so the focus speech says the tab first. Set
-    // after SetSelection, which may already have moved the focus into the page.
+    // before SetSelection, which may already move the focus into the page.
     wxWindow* before = wxWindow::FindFocus();
-    const bool prefixed = sayTab && a11y::prefixNextFocus(kTabNames[t - 1]);
+    const bool prefixed = sayTab && a11y::prefixNextFocus(kTabNames[t - 1], 700);
+    if (tab() != t) book_->SetSelection(static_cast<size_t>(t - 1));  // sends the page change
     if (t == 1)
         mixer_->takeFocus();
     else if (t == kTabControlRoom)
@@ -746,7 +756,7 @@ void MainFrame::learnChannelNames() {
     announceStatus("Learning channel names from TotalMix FX. This can take a minute.", false);
 }
 
-void MainFrame::learnSubmixNames(bool automatic) {
+void MainFrame::learnSubmixNames() {
     if (!sock_.isOpen() || !sock_.hasDestination()) {
         announceStatus("Not connected: check TotalMix > OSC Settings", true);
         return;
@@ -756,8 +766,8 @@ void MainFrame::learnSubmixNames(bool automatic) {
         announceStatus(wxString::FromUTF8(err), true);
         return;
     }
-    // On connecting, only the result is spoken, after the connection message.
-    if (!automatic) announceStatus("Learning submix names from TotalMix FX", false);
+    // Said on connecting too: the mixer refuses changes until the scan has finished.
+    announceStatus("Learning submix names from TotalMix FX. Changes are paused until it finishes.", false);
 }
 
 void MainFrame::checkNoise() {
@@ -789,7 +799,7 @@ void MainFrame::checkNoise() {
 void MainFrame::learnSubmixNamesOnce() {
     // Names the entries of the Submix list when TotalMix FX first answers; Mixer > Learn
     // Submix Names repeats it.
-    if (seq_.submixes().empty() && !seq_.busy()) learnSubmixNames(true);
+    if (seq_.submixes().empty() && !seq_.busy()) learnSubmixNames();
 }
 
 void MainFrame::showVoiceSettings() {
