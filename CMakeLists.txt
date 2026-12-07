@@ -111,6 +111,12 @@ if(WIN32)
                 "$<TARGET_FILE_DIR:TotalMixAccess>"
             COMMENT "Copying WebView2Loader.dll")
     endif()
+    # The static wxWebView library asks for WebView2LoaderStatic.lib by name only, so the
+    # linker needs vcpkg's lib folder in its search path.
+    if(EXISTS "${TM_WEBVIEW2_LOADER_DIR}/lib/WebView2LoaderStatic.lib")
+        target_link_directories(TotalMixAccess PRIVATE
+            "${TM_WEBVIEW2_LOADER_DIR}/$<$<CONFIG:Debug>:debug/>lib")
+    endif()
 elseif(APPLE)
     target_link_libraries(TotalMixAccess PRIVATE "-framework AppKit")
     set_target_properties(TotalMixAccess PROPERTIES

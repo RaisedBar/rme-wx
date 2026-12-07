@@ -1,5 +1,6 @@
 // Minimal self-contained tests for TotalMixCore (no TotalMix FX needed).
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "CommandSequencer.h"
@@ -251,8 +253,10 @@ static void testUdpLoopback() {
     CHECK(a.setDestination("127.0.0.1", port, err));
     CHECK(a.send(encode(OscMessage::withFloat("/1/bank+", 1.0f)), err));
     std::vector<OscMessage> got;
-    for (int i = 0; i < 200 && got.empty(); ++i) {
+    // The packet can take a moment to arrive on a busy machine: wait up to 2 seconds.
+    for (int i = 0; i < 2000 && got.empty(); ++i) {
         a.receive([&](const uint8_t* d, size_t n) { decodePacket(d, n, got); });
+        if (got.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     CHECK(got.size() == 1 && got[0].address == "/1/bank+");
     UdpSocket b;
