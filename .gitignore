@@ -5,3 +5,6 @@ vcpkg_installed/
 *.user
 *.aps
 build/
+
+# macOS Finder metadata
+.DS_Store
