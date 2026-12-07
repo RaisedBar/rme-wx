@@ -21,6 +21,24 @@ constexpr int64_t kEchoMs = 1000;
 // Level meters arrive many times a second; the visible text is updated at most this often.
 constexpr int64_t kLevelRefreshMs = 200;
 
+#ifdef __WXOSX__
+// wxWidgets 3.3 on macOS: wxSlider is a composite window whose SetFocus() only focuses its
+// label children. A slider without wxSL_LABELS has none, so it never took the focus, and Tab
+// could not reach the faders. Focus the slider itself instead.
+class Slider : public wxSlider {
+public:
+    using wxSlider::wxSlider;
+    void SetFocus() override {
+        if (GetChildren().empty())
+            wxWindow::SetFocus();
+        else
+            wxSlider::SetFocus();
+    }
+};
+#else
+using Slider = wxSlider;
+#endif
+
 int64_t nowMs() { return wxGetLocalTimeMillis().GetValue(); }
 
 bool hasLetters(const wxString& s) {
@@ -82,7 +100,7 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
             const int steps = def_.sliderSteps();
             long style = vertical ? (wxSL_VERTICAL | wxSL_INVERSE) : wxSL_HORIZONTAL;
             wxSize size = vertical ? parent->FromDIP(wxSize(-1, 160)) : parent->FromDIP(wxSize(160, -1));
-            slider_ = new wxSlider(parent, wxID_ANY, 0, 0, steps, wxDefaultPosition, size, style);
+            slider_ = new Slider(parent, wxID_ANY, 0, 0, steps, wxDefaultPosition, size, style);
             slider_->SetLineSize(def_.kind == Kind::Fader ? rme::scale::kFaderLineSteps : 1);
             if (def_.kind == Kind::Fader)
                 slider_->SetPageSize(rme::scale::kFaderPageSteps);
