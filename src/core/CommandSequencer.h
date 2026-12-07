@@ -60,6 +60,13 @@ public:
     // the row and bank buttons, which stop at the ends of a row, and puts row, bank and page back.
     bool startNoiseScan(int userPage, int64_t listenMs, int64_t nowMs, std::string& error);
 
+    // Selects ('select') or unselects every channel of the bank shown, or of the whole row
+    // shown ('wholeRow'), with each strip's Select button: TotalMix FX's quick group, in which
+    // moving one selected fader moves them all. Only strips whose state differs are pressed.
+    // For a row it pages through with TotalMix's bank buttons only, then puts the bank back.
+    // The page is put back too.
+    bool startSelection(bool select, bool wholeRow, int userPage, int64_t nowMs, std::string& error);
+
     static constexpr double kSilentDb = -1e9;  // a level meter showing minus infinity
     struct NoiseReading {
         Bus bus = Bus::Input;
@@ -255,6 +262,16 @@ private:
     std::vector<std::string> fbSkipped_;
     feedback::Levels fbScanned_, fbLevels_;
     uint64_t fbVersion_ = 0;
+
+    // Selection (startSelection).
+    void selectBank(uint64_t since);
+    void selFirstBank(int presses);
+    void selBank(int presses, uint64_t since);
+    void finishSelection();
+    bool selOn_ = true;
+    bool selRow_ = false;
+    std::set<std::string> selNames_;    // strips seen (the last bank of a row can overlap)
+    std::set<std::string> selChanged_;  // strips pressed
 
     // Noise scan.
     int64_t noiseListenMs_ = 2000;

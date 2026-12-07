@@ -86,6 +86,10 @@ enum {
     ID_CheckFeedback,
     ID_FeedbackPairs,
     ID_RenameChannel,
+    ID_SelectRow,
+    ID_SelectBank,
+    ID_UnselectRow,
+    ID_UnselectBank,
     ID_GoSubmix,
     ID_Strip1,
     ID_Strip8 = ID_Strip1 + 7,
@@ -269,6 +273,13 @@ void MainFrame::buildMenu() {
     auto* file = new wxMenu;
     file->Append(wxID_EXIT, "E&xit");
 
+    // TotalMix FX's quick group: the strips' Select buttons, all at once.
+    auto* edit = new wxMenu;
+    edit->Append(ID_SelectRow, "Select &All on Row\tCtrl+Shift+A");
+    edit->Append(ID_SelectBank, "Select All in &Bank\tCtrl+Shift+B");
+    edit->Append(ID_UnselectRow, "&Unselect All on Row\tCtrl+Shift+D");
+    edit->Append(ID_UnselectBank, "U&nselect All in Bank\tCtrl+Shift+U");
+
     auto* tm = new wxMenu;
     tm->Append(ID_Settings, "OSC &Settings...\tCtrl+M");
     tm->Append(ID_Check, "Check &Connection\tCtrl+K");
@@ -322,6 +333,7 @@ void MainFrame::buildMenu() {
 
     auto* bar = new wxMenuBar;
     bar->Append(file, "&File");
+    bar->Append(edit, "&Edit");
     bar->Append(tm, "&TotalMix");
     bar->Append(mix, "&Mixer");
     bar->Append(voice, "V&oice");
@@ -372,6 +384,10 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkFeedback(); }, ID_CheckFeedback);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { editFeedbackPairs(); }, ID_FeedbackPairs);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { renameChannel(); }, ID_RenameChannel);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
+        const int id = e.GetId();
+        selectChannels(id == ID_SelectRow || id == ID_SelectBank, id == ID_SelectRow || id == ID_UnselectRow);
+    }, ID_SelectRow, ID_UnselectBank);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         // Tell the Mixer where the focus goes before showing it, so it moves only once.
         mixer_->rememberFocus(mixer_->submixControl());
@@ -445,6 +461,12 @@ void MainFrame::showShortcuts() {
         "  Mixer > Learn Submix Names  names the entries of the Submix list (also done on connecting)\n"
         "  Settings button in a strip: open that channel in Channel Settings\n"
         "  F2  rename the channel of the strip with the focus, or the one on Channel Settings\n"
+        "\n"
+        "Selecting channels (Edit menu). Moving one selected fader moves all the selected ones:\n"
+        "  Ctrl+Shift+A  select every channel on the row shown\n"
+        "  Ctrl+Shift+B  select every channel in the bank shown\n"
+        "  Ctrl+Shift+D  unselect every channel on the row shown\n"
+        "  Ctrl+Shift+U  unselect every channel in the bank shown\n"
         "\n"
         "Faders: Up / Down 0.5 dB, Page Up / Page Down 3 dB, Home / End maximum / minimum.\n"
         "\n"
@@ -872,6 +894,27 @@ void MainFrame::learnSubmixNames() {
     }
     // Said on connecting too: the mixer refuses changes until the scan has finished.
     announceStatus("Learning submix names from TotalMix FX. Changes are paused until it finishes.", false);
+}
+
+void MainFrame::selectChannels(bool select, bool wholeRow) {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return;
+    }
+    if (seq_.busy()) {
+        announceStatus("Still working on the last command. Try again when it has finished.", true);
+        return;
+    }
+    std::string err;
+    if (!seq_.startSelection(select, wholeRow, currentPage(), nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    // A bank is done at once; a row takes a moment per bank, so say that it has started.
+    if (wholeRow)
+        announceStatus(select ? "Selecting every channel on the row, bank by bank"
+                              : "Unselecting every channel on the row, bank by bank",
+                       false);
 }
 
 void MainFrame::checkNoise() {

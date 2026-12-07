@@ -37,7 +37,8 @@ const std::map<std::string, const char*>& descriptions() {
         {"cue", "Outputs row: lets you listen to this output's submix on the Main Out (or the output chosen as \"Cue "
                 "to\" in TotalMix FX), for example to check a headphone mix."},
         {"select", "Selects the channel. Changes to one selected channel then apply to all selected channels, as a "
-                   "quick group."},
+                   "quick group. The Edit menu selects or unselects every channel in the bank or on the row at "
+                   "once: Ctrl+Shift+A selects the whole row, Ctrl+Shift+D unselects it."},
         {"micgain", "The input's preamp gain. Turn it up until the loudest parts come close to, but stay below, the "
                     "top of the level meter."},
         {"phantom", "48 volt phantom power for condenser microphones. Switch it on only for microphones that need "

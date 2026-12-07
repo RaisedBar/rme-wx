@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <set>
@@ -422,6 +423,8 @@ struct FakeTotalMix {
     int page = 1, bus = 0, bankStart = 0, offset = 0;
     std::vector<std::string> names[3];  // per row; "" = no channel (right half of a stereo pair)
     float volume[3][16] = {}, pan[3][16] = {}, mute[3][16] = {}, send[3][16] = {};
+    bool selected[3][16] = {};  // page 1's Select buttons, per channel
+    int selectPresses = 0;
     float reverb = 0, echo = 1;
     int snapshotLoaded = 0, undos = 0;
     // Submix names by /setSubmix value; "" = ignored (e.g. the right half of a stereo pair).
@@ -487,6 +490,11 @@ struct FakeTotalMix {
             for (int k = 0; k < 8; ++k) {
                 const int i = stripPos() + k;
                 sayText("/1/trackname" + std::to_string(k + 1), i < static_cast<int>(s.size()) ? names[bus][s[i]] : "");
+            }
+            for (int k = 0; k < 8; ++k) {
+                const int i = stripPos() + k;
+                if (i < static_cast<int>(s.size()))
+                    say("/1/select/1/" + std::to_string(k + 1), selected[bus][s[i]] ? 1.0f : 0.0f);
             }
             sendFaders();
         } else if (p == 2) {
@@ -564,6 +572,14 @@ struct FakeTotalMix {
                 submix = i;
                 if (page == 1 || page == 2) sayText("/" + std::to_string(page) + "/labelSubmix", submixNames[i]);
                 if (page == 1) sendFaders();
+            }
+        } else if (a.rfind("/1/select/1/", 0) == 0) {
+            const auto s = strips();
+            const int i = stripPos() + std::atoi(a.c_str() + 12) - 1;
+            if (i >= 0 && i < static_cast<int>(s.size())) {
+                ++selectPresses;
+                selected[bus][s[i]] = v >= 0.5f;
+                say(a, v >= 0.5f ? 1.0f : 0.0f);  // the echo
             }
         } else if (a == "/setOffsetInBank") {
             offset = static_cast<int>(v);
@@ -819,6 +835,50 @@ static void testSequencer() {
         CHECK(!h.tm.crashed);
         CHECK(f && f->ok && f->text == "Learned 10 submix names");
         CHECK(h.tm.submix == 4 && h.tm.bus == 2 && h.tm.bankStart == 4 && h.tm.page == 1);
+    }
+    {  // Selection: the bank shown, then the whole row; only strips that differ are pressed.
+        SeqHarness h;
+        setup(h);
+        h.tm.bankStart = 2;  // bank AN 3 .. ADAT 2 (strip 2 to 9)
+        h.tm.page = 2;
+        h.tm.selected[0][3] = true;  // Vocal
+        CHECK(h.seq.startSelection(true, false, 2, h.now, err));
+        auto f = h.run(60000);
+        CHECK(f && f->ok && f->text == "Selected all 8 channels in the bank");
+        CHECK(h.tm.selectPresses == 7);  // Vocal was already selected
+        CHECK(!h.tm.selected[0][0] && h.tm.selected[0][2] && h.tm.selected[0][9]);
+        CHECK(h.tm.bankStart == 2 && h.tm.page == 2);
+
+        h.tm.selectPresses = 0;
+        CHECK(h.seq.startSelection(true, true, 2, h.now, err));
+        f = h.run(60000);
+        CHECK(f && f->ok && f->text == "Selected all 9 channels on the Inputs row");
+        CHECK(h.tm.selectPresses == 1);  // only AN 1/2; the overlapping last bank is not pressed again
+        CHECK(h.tm.selected[0][0]);
+        CHECK(h.tm.bus == 0 && h.tm.bankStart == 2 && h.tm.page == 2);
+        CHECK(!h.tm.selected[1][0] && !h.tm.selected[2][0]);  // other rows untouched
+
+        CHECK(h.seq.startSelection(true, true, 2, h.now, err));
+        f = h.run(60000);
+        CHECK(f && f->ok && f->text == "All 9 channels on the Inputs row were already selected");
+
+        h.tm.selectPresses = 0;
+        CHECK(h.seq.startSelection(false, true, 1, h.now, err));
+        f = h.run(60000);
+        CHECK(f && f->ok && f->text == "Unselected 9 channels on the Inputs row");
+        CHECK(h.tm.selectPresses == 9);
+        bool any = false;
+        for (int c = 0; c < 16; ++c) any = any || h.tm.selected[0][c];
+        CHECK(!any);
+        CHECK(h.tm.page == 1 && h.tm.bankStart == 2);
+
+        CHECK(h.seq.startSelection(false, false, 1, h.now, err));
+        f = h.run(60000);
+        CHECK(f && f->ok && f->text == "No channels in the bank were selected");
+
+        bool numbers = false;
+        for (const auto& l : h.tm.log) numbers = numbers || l.rfind("/setBankStart", 0) == 0 || l.rfind("/setSubmix", 0) == 0;
+        CHECK(!numbers && !h.tm.crashed);
     }
     {  // Noise scan: every strip of every row, the highest level of each, nothing else changed.
         SeqHarness h;

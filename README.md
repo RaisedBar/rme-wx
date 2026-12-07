@@ -187,6 +187,14 @@ once Voice > Learn Channel Names has run.
 - Ctrl+1 to Ctrl+8 move to the first control (normally the fader) of strip 1 to 8 in the bank shown,
   from any tab. Ctrl+Left and Ctrl+Right go to the previous and next bank. Ctrl+Shift+S moves to
   the Submix list.
+- The Edit menu selects or unselects many channels at once, using the strips' Select buttons. In
+  TotalMix FX, moving the fader of one selected channel moves all the selected ones (a quick group).
+  - Select All on Row (Ctrl+Shift+A) and Unselect All on Row (Ctrl+Shift+D) cover every channel of
+    the row shown. They page through the row with TotalMix's bank buttons, then put back the bank.
+  - Select All in Bank (Ctrl+Shift+B) and Unselect All in Bank (Ctrl+Shift+U) cover only the bank
+    shown.
+  - Only strips whose state differs are pressed. The result is spoken, for example "Selected all 24
+    channels on the Inputs row". The other rows are not changed.
 - Ctrl+Shift+L speaks the level of the strip with the focus, or of the channel on Channel Settings.
   Levels are never announced on their own.
 - Mixer > Check for Noise finds channels that make noise (hum, hiss, buzz) while nothing is playing.

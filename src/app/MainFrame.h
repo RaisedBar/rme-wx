@@ -72,6 +72,8 @@ private:
     void learnSubmixNamesOnce();
     void saveLayout();  // what the submix scan learned, into settings.xml
     void checkNoise();
+    // Edit > Select / Unselect All: the Select buttons of the bank shown or of the whole row.
+    void selectChannels(bool select, bool wholeRow);
     // Channel names for the parser: learned ones (with numbers) and the bank shown.
     std::vector<rme::voice::NamedChannel> voiceNames() const;
     void updateVoiceNames();

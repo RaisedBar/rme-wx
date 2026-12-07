@@ -932,6 +932,103 @@ void CommandSequencer::finishFeedbackScan() {
 // turn and keeps the highest level of every strip. It moves with TotalMix's Previous / Next
 // bank buttons only: they stop at the ends of a row, so no channel number is ever sent.
 
+// ---- Selection ------------------------------------------------------------------------------
+//
+// Page 1's Select buttons ("/1/select/1/<n>", 0 or 1) make TotalMix FX's quick group. The row
+// shown is used as it is; for a whole row the scan moves with the bank buttons only, as the
+// noise scan does, so no channel number is ever sent.
+
+bool CommandSequencer::startSelection(bool select, bool wholeRow, int userPage, int64_t /*nowMs*/,
+                                      std::string& error) {
+    if (!startScan(userPage, error)) return false;
+    selOn_ = select;
+    selRow_ = wholeRow;
+    selNames_.clear();
+    selChanged_.clear();
+    recordOriginal([this]() {
+        if (currentBank().empty()) {
+            fail("No channels to " + std::string(selOn_ ? "select" : "unselect") + ": TotalMix FX showed none");
+            return;
+        }
+        if (!selRow_) {
+            selectBank(0);
+            run([this]() { finishSelection(); });
+            return;
+        }
+        if (originalRow_ < 0) {
+            fail("Could not tell which row TotalMix FX shows. Nothing was changed.");
+            return;
+        }
+        selFirstBank(0);
+    });
+    return true;
+}
+
+void CommandSequencer::selectBank(uint64_t since) {
+    // 'since': only states TotalMix FX sent for this bank count; older ones belong to other strips.
+    const auto bank = currentBank();
+    for (size_t k = 0; k < bank.size(); ++k) {
+        if (bank[k].empty()) continue;
+        selNames_.insert(bank[k]);
+        const std::string address = stripAddress("select", static_cast<int>(k) + 1);
+        const Rx* r = received(address, since);
+        if (r && r->hasNumber && (r->number >= 0.5f) == selOn_) continue;
+        sendFloat(address, selOn_ ? 1.0f : 0.0f);
+        wait(kStepMs);
+        selChanged_.insert(bank[k]);
+    }
+}
+
+void CommandSequencer::selFirstBank(int presses) {
+    const BankMark mark = bankMark();
+    sendFloat("/1/bank-", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, presses, mark]() {
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses)
+            selFirstBank(presses + 1);
+        else
+            selBank(0, mark.seq);  // at the start of the row
+    });
+}
+
+void CommandSequencer::selBank(int presses, uint64_t since) {
+    run([this, since]() { selectBank(since); });
+    // Let the echoes of those presses arrive before the mark, so they are not taken for the
+    // states of the next bank.
+    wait(kSettleMs);
+    run([this, presses]() {
+        const BankMark mark = bankMark();
+        sendFloat("/1/bank+", 1.0f);
+        expect("/1/trackname1", kSubmixReplyMs, "", true);
+        wait(kSettleMs);
+        run([this, presses, mark]() {
+            if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses)
+                selBank(presses + 1, mark.seq);
+            else
+                finishSelection();
+        });
+    });
+}
+
+void CommandSequencer::finishSelection() {
+    static const char* const rows[3] = {"Inputs", "Playbacks", "Outputs"};
+    const std::string where =
+        selRow_ && originalRow_ >= 0 ? std::string(" on the ") + rows[originalRow_] + " row" : " in the bank";
+    auto count = [](size_t n) { return std::to_string(n) + (n == 1 ? " channel" : " channels"); };
+    const size_t all = selNames_.size(), changed = selChanged_.size();
+    if (selOn_)
+        result_ = changed == 0 ? "All " + count(all) + where + " were already selected"
+                               : "Selected all " + count(all) + where;
+    else
+        result_ = changed == 0 ? "No channels" + where + " were selected"
+                               : "Unselected " + count(changed) + where;
+    if (selRow_)
+        restoreRowAndBank([this]() { restorePage(1); });
+    else
+        restorePage(1);
+}
+
 bool CommandSequencer::startNoiseScan(int userPage, int64_t listenMs, int64_t /*nowMs*/, std::string& error) {
     if (!startScan(userPage, error)) return false;
     noiseListenMs_ = std::clamp<int64_t>(listenMs, 200, 60000);
