@@ -1,5 +1,13 @@
 # TotalMix Access: notes for Claude
 
+## Reminder for the computer pcs1 (the one with the UFX+)
+
+If this session runs on pcs1 (`$env:COMPUTERNAME` or `hostname` says PCS1), start your first reply by reminding the user of these, until they say they are done; then remove this section, commit and push:
+
+1. Build the select-all branch: wxWidgets needs the `webview` feature (README, Building). Use this project's own `vcpkg_installed\` only.
+2. Try Edit > Select All on Row (Ctrl+Shift+A) on the Mixer tab, move one fader and listen for the others, then Unselect All on Row (Ctrl+Shift+D). Check the three questions under "Selecting channels" below.
+3. Save two Quick Workspace files from `%LOCALAPPDATA%\TotalMixFX` for the fader group question: one with no groups, one with a single fader group of two or three channels (see "Fader groups" below).
+
 ## Renaming channels
 
 ### OSC cannot rename (answered 4 December 2026)
