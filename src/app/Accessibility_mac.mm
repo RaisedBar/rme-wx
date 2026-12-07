@@ -23,6 +23,13 @@ void apply(wxWindow* w, F f) {
     NSView* v = (NSView*)w->GetHandle();
     if (!v) return;
     f(v);
+    // Cell-based controls such as NSSlider expose their cell to VoiceOver, not the view: the view
+    // reports no role. Without this a fader was read as its raw position ("650") with a label
+    // VoiceOver guessed from nearby text, spoken after the number.
+    if ([v isKindOfClass:[NSControl class]]) {
+        NSCell* cell = [(NSControl*)v cell];
+        if (cell && [cell isAccessibilityElement]) f(cell);
+    }
     if ([v isKindOfClass:[NSScrollView class]]) {
         NSView* doc = [(NSScrollView*)v documentView];
         if (doc) f(doc);
@@ -32,17 +39,17 @@ void apply(wxWindow* w, F f) {
 }  // namespace
 
 void setName(wxWindow* w, const wxString& name) {
-    apply(w, [&](NSView* v) { [v setAccessibilityLabel:toNS(name)]; });
+    apply(w, [&](id v) { [v setAccessibilityLabel:toNS(name)]; });
 }
 
 void setDescription(wxWindow* w, const wxString& description) {
-    apply(w, [&](NSView* v) { [v setAccessibilityHelp:toNS(description)]; });
+    apply(w, [&](id v) { [v setAccessibilityHelp:toNS(description)]; });
 }
 
 void setValue(wxWindow* w, const wxString& value) {
     // For sliders this replaces the raw number VoiceOver would otherwise read ("139")
     // with the displayed text ("+12").
-    apply(w, [&](NSView* v) { [v setAccessibilityValueDescription:toNS(value)]; });
+    apply(w, [&](id v) { [v setAccessibilityValueDescription:toNS(value)]; });
 }
 
 // VoiceOver reads the value description, which setValue keeps up to date.
@@ -57,7 +64,7 @@ void setGroupLabel(wxWindow* group, const wxString& label) {
 wxString spokenText(wxWindow* w) { return w ? wxControl::RemoveMnemonics(w->GetLabel()) : wxString(); }
 
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
-    apply(w, [&](NSView* v) {
+    apply(w, [&](id v) {
         [v setAccessibilityElement:YES];
         [v setAccessibilityRole:NSAccessibilityImageRole];
         [v setAccessibilityLabel:toNS(name)];
