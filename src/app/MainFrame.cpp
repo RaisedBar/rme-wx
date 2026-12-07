@@ -411,7 +411,7 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         wxAboutDialogInfo info;
         info.SetName(kAppTitle);
-        info.SetVersion("0.2.0");
+        info.SetVersion("0.3.0");
         info.SetDescription("An accessible remote control for RME TotalMix FX, using its OSC interface.\n"
                             "Built with wxWidgets. Based on RME's OSC table for TotalMix FX 1.96.");
         info.SetCopyright("(c) 2026 Raised Bar. MIT License.");
