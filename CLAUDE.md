@@ -34,7 +34,7 @@ and the page switch.
 - `tools/surface-test.py` tests it end to end. `TOTALMIX_SPEECH_LOG=<file>` logs every announcement.
 - An Arturia BeatStep Pro is a second model (`Model::BeatStepPro`, tested on the user's unit 10 December 2026;
   what it sends is in the comment at the top of `Mackie.h`). Its bottom knobs ignore pitch bend sent back, so
-  they are used as relative; its pads come on a second input (`MainFrame::pads_`); nothing is ever sent to it,
+  they are used as relative; its pads come on a second input (`SurfaceLink::pads`); nothing is ever sent to it,
   so its sequencers are not disturbed. On this PC Windows MIDI Services lets two programs open one MIDI input.
   `tools/midi-monitor.py` logs what a device sends.
 - Any number of surfaces (decided 10 December 2026: a shared view). Each is a `MainFrame::SurfaceLink` with its own
@@ -43,6 +43,27 @@ and the page switch.
   option.
 - Surface ports are only ever chosen by the user in TotalMix > Control Surfaces and saved; never pick them
   automatically (decided 10 December 2026). The user has two BeatStep Pros, normally on a MIDI interface whose
-  ports they name, so the Mackie and pads inputs may be one port (`MainFrame::padsOnMain_`).
+  ports they name, so the Mackie and pads inputs may be one port (`SurfaceLink::padsOnMain`).
 - Help mode (shift twice: Shift on a Mackie Control, pad 8 on the BeatStep Pro): controls say what they do and
-  change nothing.
+  change nothing. The user wanted the BeatStep Pro's own Shift for it, but Shift is invisible: it sends nothing
+  alone, does not change what knobs or pads send, and Shift + a step button sends nothing at all. They chose
+  to keep the pad 8 double tap (10 December 2026).
+- Changes made from a surface are spoken once the control has been still for 1 second
+  (`MainFrame::kSurfaceSettleMs`, via `ChangeAnnouncer::post`'s settleMs), not the usual 0.5: knobs turned a
+  click at a time gave a stream of speech. The user found 1 second "pretty much there".
+- BeatStep Pro pads: the bottom row sends CC 40-47; the top row sends 48-55 out of the box, which clashes with
+  the transport (Record 50, Stop 51, Play 54), so the app expects the user to set it to CC 102-109 (channel 1,
+  Gate) in MIDI Control Center. The README gives the settings.
+- Trying things without an RME interface: run `tools/fake-totalmix.py` (UDP 7002 in, 9001 out) and give the app
+  settings with the `<Layout>` that `fake-totalmix.py --layout` prints, or it tries to learn submix names on
+  pages the fake lacks. Back up and restore the user's settings.xml around such a session.
+- Not yet tested (as of 10 December 2026): the BeatStep Pros through the user's MIDI interface (does Mackie mode
+  send anything over DIN MIDI at all?), the top-row pads after the user reconfigures them, and any surface with
+  the real TotalMix FX.
+
+## Building
+
+- vcpkg from March 2026 (c3867e714d) until June 2026 (cc68f7fe81) deletes the DLLs it copies next to the exe
+  after every relink, so the app fails with 0xC0000135. This machine's vcpkg (`C:\Users\tim\vcpkg`) has
+  cc68f7fe81 cherry-picked as 449e1b1ef9 (10 December 2026). If the exe will not start after a build, check
+  that `bin\x64\Debug` holds the wx DLLs.
