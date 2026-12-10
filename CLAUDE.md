@@ -43,7 +43,9 @@ and the page switch.
   option.
 - Surface ports are only ever chosen by the user in TotalMix > Control Surfaces and saved; never pick them
   automatically (decided 10 December 2026). The user has two BeatStep Pros, normally on a MIDI interface whose
-  ports they name, so the Mackie and pads inputs may be one port (`SurfaceLink::padsOnMain`).
+  ports they name. The BeatStep Pro sends Mackie Control only over USB, never over DIN MIDI (the user knows this
+  for a fact), so they connect them to the interface's USB host ports. The Mackie and pads inputs may still be
+  chosen as one port (`SurfaceLink::padsOnMain`), in case an interface merges them.
 - Help mode (shift twice: Shift on a Mackie Control, pad 8 on the BeatStep Pro): controls say what they do and
   change nothing. The user wanted the BeatStep Pro's own Shift for it, but Shift is invisible: it sends nothing
   alone, does not change what knobs or pads send, and Shift + a step button sends nothing at all. They chose
@@ -57,8 +59,8 @@ and the page switch.
 - Trying things without an RME interface: run `tools/fake-totalmix.py` (UDP 7002 in, 9001 out) and give the app
   settings with the `<Layout>` that `fake-totalmix.py --layout` prints, or it tries to learn submix names on
   pages the fake lacks. Back up and restore the user's settings.xml around such a session.
-- Not yet tested (as of 10 December 2026): the BeatStep Pros through the user's MIDI interface (does Mackie mode
-  send anything over DIN MIDI at all?), the top-row pads after the user reconfigures them, and any surface with
+- Not yet tested (as of 10 December 2026): the BeatStep Pros on the USB host ports of the user's MIDI interface
+  (how it names their two ports), the top-row pads after the user reconfigures them, and any surface with
   the real TotalMix FX.
 
 ## Building

@@ -41,9 +41,10 @@ const char* const kMackieNote =
     "the submix. Press Name/Value to hear the submix, the row and the channels. Press Shift twice for help mode, "
     "where every control says what it does. Help > Control Surfaces lists every button.";
 const char* const kBeatStepNote =
-    "Choose the port its knobs and step buttons send Mackie Control on, and the port its pads send on. Over USB "
-    "these are MIDIIN2 (Arturia BeatStep Pro) and Arturia BeatStep Pro. Through a MIDI interface they may be the "
-    "same port: choose it for both. Nothing is sent to the BeatStep Pro.\n\n"
+    "Choose the port its knobs and step buttons send Mackie Control on, and the port its pads send on. It sends "
+    "Mackie Control only over USB, not from its MIDI out socket. Plugged into the computer, its ports are MIDIIN2 "
+    "(Arturia BeatStep Pro) and Arturia BeatStep Pro; on a MIDI interface's USB host port they may have other "
+    "names. If both arrive on one port, choose it for both. Nothing is sent to the BeatStep Pro.\n\n"
     "To mix, go to Control Mode and press KNOBS. The bottom knobs set the volume, the top knobs pan, odd step "
     "buttons solo and even ones mute. The first turn of a knob says its channel. The pads move around and more; the top row needs setting up in MIDI Control Center, as Help > Control Surfaces says. Tap pad 8 to hear where you are, "
     "or press it twice for help mode, where every control says what it does. In the sequencer modes the "
@@ -108,8 +109,8 @@ SurfaceSettingsDialog::SurfaceSettingsDialog(wxWindow* parent, const wxString& t
     main->Add(note_, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
     main->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, FromDIP(10));
     SetSizer(main);
-    // The ports are only ever chosen here: names can be anything (a MIDI interface can rename its
-    // ports), and there may be more than one BeatStep Pro.
+    // The ports are only ever chosen here: names can be anything (a MIDI interface with a USB host
+    // port can rename them), and there may be more than one BeatStep Pro.
     model_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { onModel(); });
     Bind(wxEVT_BUTTON, &SurfaceSettingsDialog::onOk, this, wxID_OK);
     onModel();

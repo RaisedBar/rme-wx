@@ -1561,7 +1561,7 @@ void MainFrame::openSurface(SurfaceLink& l, bool retrying) {
         return;
     }
     const bool bsp = l.config.beatStepPro;
-    // Through a MIDI interface the pads may come on the same port as the rest: it is opened once.
+    // An interface may put the pads on the same port as the rest: then it is opened once.
     l.padsOnMain = bsp && l.config.padInput == l.config.input;
     std::string err;
     // Nothing is sent to a BeatStep Pro: notes there could play its sequencers.

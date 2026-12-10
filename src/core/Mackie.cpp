@@ -361,7 +361,7 @@ void Surface::onOsc(const OscMessage& m) {
 // ---- From the surface ---------------------------------------------------------------------
 
 void Surface::onMidi(const uint8_t* data, size_t size, int64_t nowMs) {
-    // A BeatStep Pro sends its buttons and top knobs on channel 1. Through a MIDI interface its
+    // A BeatStep Pro sends its buttons and top knobs on channel 1. If an interface merges ports, its
     // sequencers may share the port: notes on other channels must not solo or mute.
     if (model_ == Model::BeatStepPro && size > 0 && (data[0] & 0xF0) != 0xE0 && (data[0] & 0x0F) != 0) return;
     if (model_ == Model::BeatStepPro && size >= 3 && data[0] == 0xB0) {

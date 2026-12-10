@@ -398,11 +398,13 @@ Not tested yet with a real Mackie Control Universal or X-Touch, or with TotalMix
 
 Choose Arturia BeatStep Pro as the surface type in TotalMix > Control Surfaces (Add or Edit), then choose its two
 ports; the choices are saved. The MIDI input is the port its knobs and step buttons send Mackie Control
-on, and the pads input the port its pads send on. Over USB these are MIDIIN2 (Arturia BeatStep Pro) and
-Arturia BeatStep Pro. Through a MIDI interface they may be one port, chosen for both; then only notes and
-control changes on channel 1 count, so sequencers playing on other channels change nothing. The ports are
-never chosen automatically, because a MIDI interface can name them anything and there may be more than
-one BeatStep Pro. Nothing is sent to the BeatStep Pro, because notes sent to it could play its
+on, and the pads input the port its pads send on. The BeatStep Pro sends Mackie Control only over USB,
+never from its MIDI out socket, so connect it by USB: to the computer, where its ports are MIDIIN2
+(Arturia BeatStep Pro) and Arturia BeatStep Pro, or to a MIDI interface with a USB host port, which may
+name them differently. If both kinds of message arrive on one port, choose it for both; then only notes
+and control changes on channel 1 count, so sequencers playing on other channels change nothing. The
+ports are never chosen automatically, because a MIDI interface can name them anything and there may be
+more than one BeatStep Pro. Nothing is sent to the BeatStep Pro, because notes sent to it could play its
 sequencers.
 
 Use it in Control Mode with KNOBS pressed. In the sequencer modes it sends nothing that the app uses, so
@@ -443,7 +445,7 @@ numbers in Arturia's MIDI Control Center, in the Control Mode preset:
   mode Gate. Gate matters: the app needs the release of pad 8 to tell a tap from a hold.
 - Channel 1, not User: the User channel can be changed from the front panel, and the app listens on
   channel 1 only.
-- MIDI ports: USB, or USB and MIDI if the pads reach the computer through a MIDI interface.
+- MIDI ports: USB (or USB and MIDI). The app gets the pads over USB, like the Mackie Control messages.
 
 102 to 109 are undefined in the MIDI standard and clash with nothing the BeatStep Pro or Mackie Control
 sends. Avoid 16 to 23 and 60 if the pads share a port with the Mackie Control messages: those are V-Pots

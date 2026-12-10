@@ -44,9 +44,10 @@
 //   Its pads send control changes 40-47 (bottom row, left to right) and 48-55 (top row) on its
 //   first port, channel 1, 127 pressed and 0 released, only in Control Mode. The top row clashes
 //   with the transport buttons (Record 50, Stop 51, Play 54, in every mode), so only the bottom
-//   row is used (onPadMidi). Through a MIDI interface the pads may come on the same port as the
-//   rest; then the app gives every message to both onMidi and onPadMidi, and only notes and control
-//   changes on channel 1 count as Mackie Control (so its sequencers on other channels do nothing). Pad 8 is a shift key: tapped it says where you are,
+//   row is used (onPadMidi). Mackie Control comes only over USB, never from its MIDI out socket.
+//   If an interface puts the pads on the same port as the rest, the app gives every message to both
+//   onMidi and onPadMidi, and only notes and control changes on channel 1 count as Mackie Control
+//   (so its sequencers on other channels do nothing). Pad 8 is a shift key: tapped it says where you are,
 //   tapped twice quickly it turns help mode on or off, and held it gives pads 1-7 their second job
 //   (in brackets):
 //     1, 2: previous / next bank (previous / next row).
