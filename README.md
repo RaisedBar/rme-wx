@@ -247,8 +247,11 @@ and the check fails, the app looks at the UDP ports to say why. It reports:
   on port 7002: set the Send port to 7002"). If TotalMix isn't listening anywhere, a free port is
   suggested instead.
 - **Nothing is listening on the Send port.**
-- **TotalMix FX listens on the Send port but doesn't answer.** In this case, check its Remote Controller
-  Address and Port outgoing.
+- **TotalMix FX listens on the Send port but doesn't answer.** First switch to TotalMix FX and check
+  that it is showing its mixer. When it connects to the interface, it can ask whether to use the
+  settings stored in the device or those in TotalMix FX. Its window is then titled "Connect to" and
+  the interface's name, and it doesn't answer OSC until you choose. If the mixer is showing, check
+  TotalMix FX's Remote Controller Address and Port outgoing.
 - **The Send and Receive ports are the same.**
 - **TotalMix FX is sending level meters but ignoring our requests.**
 
