@@ -25,7 +25,44 @@
 //   NAME/VALUE: says the submix, the row and the channels of the bank.
 //   F1-F8: snapshots 1-8. UNDO: TotalMix FX undo.
 //   EQ: global mute. PLUG-IN: global solo. STOP: dim. PLAY: talkback. PAN: mono. FLIP: speaker B.
+//   Shift, pressed twice quickly: help mode on or off.
 //   Any other button says its name and that it is not used.
+//
+// Help mode: every control says what it does (and the channel and value it would change) and
+// changes nothing. Touching a fader still says its channel.
+//
+// Arturia BeatStep Pro (Model::BeatStepPro), tested 10 December 2026. In Control Mode with KNOBS
+// on, its second port ("MIDIIN2 (Arturia BeatStep Pro)") sends Mackie Control: the top knobs are
+// V-Pots, odd step buttons Solo 1-8 and even ones Mute 1-8, and the bottom knobs faders 1-8. In
+// the sequencer modes that port is silent, so the sequencers can be used as normal.
+//   The bottom knobs are endless but send absolute pitch bend from a position of their own (128
+//   per click, more when turned fast), and ignore pitch bend sent to them. So the app uses the
+//   change between readings: the volume never jumps. At either end a knob repeats its end value
+//   for each further click, which counts as one more click. A knob's first reading has no known
+//   direction: it only says the channel and its level, in place of fader touch. Likewise the first
+//   turn of a top knob only says the channel and its pan.
+//   Its pads send control changes 40-47 (bottom row, left to right) and 48-55 (top row) on its
+//   first port, channel 1, 127 pressed and 0 released, only in Control Mode. The top row clashes
+//   with the transport buttons (Record 50, Stop 51, Play 54, in every mode), so only the bottom
+//   row is used (onPadMidi). Through a MIDI interface the pads may come on the same port as the
+//   rest; then the app gives every message to both onMidi and onPadMidi, and only notes and control
+//   changes on channel 1 count as Mackie Control (so its sequencers on other channels do nothing). Pad 8 is a shift key: tapped it says where you are,
+//   tapped twice quickly it turns help mode on or off, and held it gives pads 1-7 their second job
+//   (in brackets):
+//     1, 2: previous / next bank (previous / next row).
+//     3, 4: previous / next submix (say the submix; say the row and the channels).
+//     5: dim (talkback). 6: mono (speaker B). 7: global mute (global solo).
+//   The top row can be used too once it is given control changes 102-109 (pads 9-16, left to
+//   right) in Arturia's MIDI Control Center: CC mode, MIDI channel 1, Gate. Its jobs (with pad 8
+//   held: load snapshot 1-8):
+//     9, 10, 11: Inputs, Playbacks, Outputs row. 12, 13: move the bank back / on one channel.
+//     14: TotalMix FX undo. 15, 16: Main out volume down / up by 1 dB.
+//   Its own Shift sends nothing, and nothing is sent back to it: notes there could play its
+//   sequencers.
+//   KNOBS sends nothing either, so the app finds out from the knobs: in Control Mode without
+//   KNOBS a knob sends a control change of 64 and then 63 or 65 on its first port, which Mackie
+//   Control never sends. Then it says that the knobs are not in Mackie mode (at most every 5
+//   seconds), and at the next Mackie Control knob message "Mackie mode on".
 #pragma once
 
 #include <array>
@@ -93,7 +130,19 @@ Bytes lcdMessage(int offset, const std::string& text);  // 0..55 top line, 56..1
 // the strips' texts stay apart.
 std::string lcdCell(const std::string& text);
 
+// ---- Arturia BeatStep Pro -------------------------------------------------------------------
+namespace bsp {
+constexpr int kPadCc = 40;      // bottom row pads 1-8: control changes 40-47, channel 1
+constexpr int kTopPadCc = 102;  // top row pads 9-16, once set up so: control changes 102-109
+constexpr int kPads = 16;
+constexpr int kShiftPad = 7;
+constexpr double kMainStepDb = 1.0;  // pads 15 and 16
+constexpr int kKnobClick = 128;  // pitch bend per click of a bottom knob
+}  // namespace bsp
+
 // ---- The surface ------------------------------------------------------------------------
+enum class Model { MackieControl, BeatStepPro };
+
 enum class Nav { RowPrev, RowNext, RowInputs, RowPlaybacks, RowOutputs, BankPrev, BankNext, ChannelPrev, ChannelNext };
 
 struct SurfaceHost {
@@ -116,12 +165,19 @@ class Surface {
 public:
     explicit Surface(SurfaceHost host);
 
+    void setModel(Model model);
+    void setName(std::string name) { name_ = std::move(name); }  // said with problems, such as "Booth"
+    Model model() const { return model_; }
     void setBankSize(int strips);  // 1..8
     // The submixes the app has learned: (the /setSubmix value, the name), in TotalMix FX's order.
     void setSubmixes(std::vector<std::pair<int, std::string>> submixes);
 
     void onMidi(const uint8_t* data, size_t size, int64_t nowMs);
     void onMidi(const Bytes& b, int64_t nowMs) { onMidi(b.data(), b.size(), nowMs); }
+    // BeatStep Pro: messages from its first port (the pads). Anything but the bottom row's pads,
+    // such as sequencer notes and the transport buttons, is ignored.
+    void onPadMidi(const uint8_t* data, size_t size, int64_t nowMs);
+    void onPadMidi(const Bytes& b, int64_t nowMs) { onPadMidi(b.data(), b.size(), nowMs); }
     // Every message received from TotalMix FX. Only page 1 is used.
     void onOsc(const OscMessage& m);
     // Sends fader and pan moves (at most one per strip each time) and brings the surface's faders,
@@ -132,6 +188,8 @@ public:
 
     // "Submix Phones 1/2, Inputs row, channels AN 1 to AN 8".
     std::string position() const;
+    // "Inputs row, channels AN 1 to AN 8".
+    std::string rowAndChannels() const;
     int row() const { return row_; }  // 0 Inputs, 1 Playbacks, 2 Outputs; -1 not known yet
     const std::string& submix() const { return submix_; }
     std::string stripName(int strip) const;  // as said: the name, or "Channel 3"
@@ -153,7 +211,13 @@ private:
     void onTouch(int fader, bool down, int64_t nowMs);
     void onFader(int fader, int value, int64_t nowMs);
     void onVPot(int strip, int steps);
+    void onKnob(int strip, int value);  // BeatStep Pro bottom knob
+    void onPad(int pad, bool down);
     void onJog(int steps);
+    void stepMainVolume(double db);
+    void knobsNotMackie();
+    void toggleHelp();
+    std::string buttonHelp(int n) const;  // help mode: "Mute 2: mute AN 2"
     void stepSubmix(int steps);
     void chooseSubmix(int index);  // index into submixes_
     void toggle(const std::string& address, bool current);  // OnOff strip buttons
@@ -168,6 +232,24 @@ private:
     int submixIndex() const;  // of submix_ in submixes_, or -1
 
     SurfaceHost host_;
+    Model model_ = Model::MackieControl;
+    std::string name_;
+    // BeatStep Pro: its knobs were seen outside Mackie mode, when that was last said, and when each
+    // control change last had the value 64 (the first half of a Control Mode knob click).
+    bool knobsWrong_ = false;
+    int64_t knobsWrongSaidMs_ = -1000000;
+    std::array<int64_t, 128> mid_{};
+    std::string prefix_;  // said before the next announcement ("Mackie mode on. ")
+    // BeatStep Pro: each bottom knob's last reading (-1: none yet), whether each top knob has been
+    // turned, and the shift pad.
+    std::array<int, kStrips> knobLast_{};
+    std::array<bool, kStrips> topTurned_{};
+    bool shiftDown_ = false, shiftUsed_ = false;
+    // A tap of the shift pad (BeatStep Pro) waits to see whether a second tap follows.
+    bool tapPending_ = false;
+    int64_t tapMs_ = 0;
+    int64_t shiftPressMs_ = -1000000;  // Mackie Control: the Shift button was last pressed
+    bool help_ = false;
     int bankSize_ = kStrips;
     std::array<Strip, kStrips> strips_{};
     Strip master_;

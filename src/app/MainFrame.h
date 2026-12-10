@@ -80,9 +80,21 @@ private:
     std::optional<rme::voice::ChannelTarget> resolveChannel(const rme::voice::ChannelRef& ch, wxString& error) const;
     void updateVoiceStatus();
 
-    // Control surface (TotalMix > Control Surface): a Mackie Control surface whose faders follow the
-    // Mixer tab's bank.
-    void openSurface(bool retrying);
+    // Control surfaces (TotalMix > Control Surfaces): Mackie Control surfaces and BeatStep Pros,
+    // all following the Mixer tab's bank.
+    struct SurfaceLink {
+        SurfaceSettings config;
+        MidiPort midi;              // its input, and its output if it has one
+        MidiPort pads;              // a BeatStep Pro's pads, when they come on another port
+        bool padsOnMain = false;    // ... or on the same port as midi
+        std::unique_ptr<rme::mackie::Surface> surface;
+        int64_t retryAt = 0;        // try the ports again (the surface may be plugged in later)
+        std::string error;          // the last problem said, so that retries do not repeat it
+    };
+    // Brings surfaces_ in line with settings_.surfaces: surfaces whose settings did not change stay
+    // connected.
+    void updateSurfaces();
+    void openSurface(SurfaceLink& link, bool retrying);
     void showSurfaceSettings();
     void showSurfaceHelp();
     bool surfaceBeginChange();
@@ -96,6 +108,7 @@ private:
     ChangeAnnouncer announcer_;     // changes from TotalMix FX: settings_.announceDebounceSeconds
     ChangeAnnouncer appAnnouncer_;  // the app's own news (bank, row, page, submix)
     static constexpr int kAppAnnounceMs = 50;
+    static constexpr int kSurfaceSettleMs = 1000;  // changes made from a control surface
     wxTimer timer_;
     rme::voice::CommandSequencer seq_;
     std::unique_ptr<VoiceInput> voice_;
@@ -103,11 +116,8 @@ private:
     int64_t voiceQuietUntil_ = 0;  // no change announcements while a voice command runs
     int voiceNamesTick_ = 0;
 
-    MidiPort midi_;
-    std::unique_ptr<rme::mackie::Surface> surface_;
-    int64_t surfaceRetryAt_ = 0;     // try the ports again (the surface may be plugged in later)
+    std::vector<std::unique_ptr<SurfaceLink>> surfaces_;  // the ones in use
     int64_t surfaceRefusedAt_ = 0;   // last time a surface change was refused (said at most every few seconds)
-    std::string surfaceError_;       // the last problem said, so that retries do not repeat it
 
     wxSplitterWindow* splitter_ = nullptr;
     wxNotebook* book_ = nullptr;

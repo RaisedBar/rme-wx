@@ -1363,6 +1363,226 @@ static void testMackie() {
     s.onMidi(Bytes{0x90, 0x70, 0x7F}, t);
     CHECK(said.back() == "Main out");
     CHECK(s.stripName(2) == "Channel 3");
+
+    // Shift twice quickly: help mode, where buttons say what they do and change nothing.
+    osc.clear();
+    s.onMidi(Bytes{0x90, note::kShift, 0x7F}, t);
+    s.onMidi(Bytes{0x90, note::kShift, 0x7F}, t += 200);
+    CHECK(said.back().find("Help mode on") == 0);
+    s.onMidi(Bytes{0x90, 0x11, 0x7F}, t);
+    CHECK(said.back() == "Mute 2: mute AN 2");
+    s.onMidi(Bytes{0x90, note::kStop, 0x7F}, t);
+    CHECK(said.back() == "Stop: dim");
+    s.onMidi(Bytes{0x90, 0x16, 0x7F}, t);
+    CHECK(said.back() == "Mute 7: no channel");
+    s.onMidi(Bytes{0xB0, 0x10, 0x01}, t);
+    CHECK(said.back().find("V-Pot 1: pan of ") == 0);
+    s.onMidi(Bytes{0xE0, 0x00, 0x40}, t);
+    CHECK(said.back().find("Fader 1: volume of ") == 0);
+    s.tick(t += 20);
+    CHECK(osc.empty());
+    s.onMidi(Bytes{0x90, note::kShift, 0x7F}, t += 1000);  // too slow for a double tap
+    s.onMidi(Bytes{0x90, note::kShift, 0x7F}, t += 1000);
+    CHECK(said.back().find("Fader 1") == 0);
+    s.onMidi(Bytes{0x90, note::kShift, 0x7F}, t += 100);
+    CHECK(said.back() == "Help mode off");
+}
+
+static void testBeatStepPro() {
+    using namespace rme::mackie;
+    std::vector<OscMessage> osc;
+    std::vector<Bytes> midi;
+    std::vector<std::string> said;
+    std::vector<Nav> navs;
+    std::vector<voice::Command> runs;
+    SurfaceHost host;
+    host.beginChange = [&]() { return true; };
+    host.sendOsc = [&](const OscMessage& m) { osc.push_back(m); };
+    host.sendMidi = [&](const Bytes& b) { midi.push_back(b); };
+    host.say = [&](const std::string& t) { said.push_back(t); };
+    host.navigate = [&](Nav n) { navs.push_back(n); };
+    host.run = [&](const voice::Command& c) { runs.push_back(c); };
+    Surface s(host);
+    s.setModel(Model::BeatStepPro);
+    s.setName("Booth");
+    s.setSubmixes({{0, "AN 1/2"}, {2, "Phones 1/2"}});
+    auto text = [](const std::string& a, const std::string& t) {
+        OscMessage m(a);
+        m.args.push_back(OscArg::makeString(t));
+        return m;
+    };
+    s.onOsc(OscMessage::withFloat("/1/busInput", 1.0f));
+    s.onOsc(text("/1/trackname1", "AN 1"));
+    s.onOsc(text("/1/trackname2", "AN 2"));
+    s.onOsc(OscMessage::withFloat("/1/volume1", 0.5f));
+    s.onOsc(text("/1/labelSubmix", "AN 1/2"));
+    int64_t t = 1000;
+    s.tick(t);
+    CHECK(midi.empty());  // nothing goes back to a BeatStep Pro
+    auto bend = [](int ch, int v) {  // v: -8192..8191, as the BeatStep Pro's knobs report
+        const int u = v + 8192;
+        return Bytes{static_cast<uint8_t>(0xE0 | ch), static_cast<uint8_t>(u & 0x7F), static_cast<uint8_t>(u >> 7)};
+    };
+
+    // A bottom knob's first reading only says where it is; later ones change the volume by the difference.
+    s.onMidi(bend(0, -7961), t);
+    s.tick(t += 20);
+    CHECK(osc.empty());
+    CHECK(!said.empty() && said.back() == "AN 1, " + scale::formatDb(scale::faderToDb(0.5)));
+    s.onMidi(bend(0, -7833), t);
+    s.tick(t += 20);
+    CHECK(osc.size() == 1 && osc[0].address == "/1/volume1" && near(osc[0].number(), 0.5 + 128.0 / kFaderMax));
+    s.onOsc(OscMessage::withFloat("/1/volume1", 0.5f));  // a late echo does not undo the step
+    s.onMidi(bend(0, -7961), t);
+    s.onMidi(bend(0, -8192), t);
+    s.onMidi(bend(0, -8192), t);  // at its end the knob repeats its value: one more click down
+    s.tick(t += 20);
+    CHECK(osc.size() == 2 && near(osc[1].number(), 0.5 - 359.0 / kFaderMax));
+    s.onMidi(bend(1, 8176), t);
+    s.onMidi(bend(1, 8176), t);  // knob 2: first reading, then the top end
+    s.tick(t += 20);
+    CHECK(osc.size() == 2);  // AN 2's level is not known yet
+    CHECK(said.back() == "AN 2, level not known yet");
+
+    // Top knobs pan, after a first turn that only says the channel; step 1 is Solo 1, step 2 Mute 1.
+    osc.clear();
+    s.onMidi(Bytes{0xB0, 0x10, 0x01}, t);
+    s.tick(t += 20);
+    CHECK(osc.empty() && said.back() == "AN 1, pan Center");
+    s.onMidi(Bytes{0xB0, 0x10, 0x01}, t);
+    s.onMidi(Bytes{0x90, 0x08, 0x7F}, t);
+    s.onMidi(Bytes{0x90, 0x08, 0x00}, t);
+    s.onMidi(Bytes{0x90, 0x10, 0x7F}, t);
+    s.tick(t += 20);
+    CHECK(osc.size() == 3);
+    if (osc.size() == 3) {
+        CHECK(osc[0].address == "/1/solo/1/1");
+        CHECK(osc[1].address == "/1/mute/1/1");
+        CHECK(osc[2].address == "/1/pan1");
+    }
+
+    // A note on another channel (a sequencer sharing the port) is not a step button.
+    osc.clear();
+    s.onMidi(Bytes{0x94, 0x08, 0x64}, t);
+    s.onMidi(Bytes{0xB4, 0x10, 0x01}, t);
+    s.tick(t += 20);
+    CHECK(osc.empty());
+
+    // Pads: the bottom row only, on channel 1. Pad 8 held gives the second job.
+    osc.clear();
+    auto pad = [&](int cc, bool down) { s.onPadMidi(Bytes{0xB0, static_cast<uint8_t>(cc), static_cast<uint8_t>(down ? 127 : 0)}, t); };
+    pad(41, true);
+    pad(41, false);
+    pad(47, true);
+    pad(40, true);
+    pad(40, false);
+    pad(47, false);
+    CHECK((navs == std::vector<Nav>{Nav::BankNext, Nav::RowPrev}));
+    pad(51, true);  // top row (and Stop): ignored
+    s.onPadMidi(Bytes{0x90, 40, 100}, t);  // a sequencer note: ignored
+    s.onPadMidi(Bytes{0xB1, 44, 127}, t);  // another channel: ignored
+    pad(44, true);
+    pad(43, true);
+    s.tick(t += 20);
+    CHECK(osc.size() == 2);
+    if (osc.size() == 2) {
+        CHECK(osc[0].address == "/1/mainDim");
+        CHECK(osc[1].address == "/setSubmix" && osc[1].number() == 2.0f);
+    }
+    s.onOsc(text("/1/labelSubmix", "Phones 1/2"));
+
+    // Pad 8 tapped: where you are, once it is clear that no second tap follows.
+    said.clear();
+    pad(47, true);
+    pad(47, false);
+    s.tick(t += 100);
+    CHECK(said.empty());
+    s.tick(t += 400);
+    CHECK(said.size() == 1 && said[0] == "Submix Phones 1/2, Inputs row, channels AN 1 to AN 2");
+
+    // Pad 8 twice: help mode. Nothing changes; each control says what it does.
+    osc.clear();
+    navs.clear();
+    pad(47, true);
+    pad(47, false);
+    t += 150;
+    pad(47, true);
+    pad(47, false);
+    s.tick(t += 1000);
+    CHECK(said.back().find("Help mode on") == 0);
+    pad(40, true);
+    CHECK(said.back() == "Pad 1: previous bank. With pad 8 held: previous row");
+    pad(47, true);
+    pad(45, true);
+    CHECK(said.back() == "Pad 8 and Pad 6: speaker B");
+    pad(47, false);
+    s.onMidi(Bytes{0x90, 0x11, 0x7F}, t);
+    CHECK(said.back() == "Step 4: mute AN 2");
+    s.onMidi(Bytes{0x90, 0x08, 0x7F}, t);
+    CHECK(said.back() == "Step 1: solo AN 1");
+    s.onMidi(Bytes{0xB0, 0x11, 0x41}, t);
+    CHECK(said.back().find("Top knob 2: pan of AN 2, now ") == 0);
+    s.onMidi(bend(0, -7000), t);
+    CHECK(said.back().find("Bottom knob 1: volume of AN 1, now ") == 0);
+    s.tick(t += 20);
+    CHECK(osc.empty() && navs.empty());
+    pad(47, true);
+    pad(47, false);
+    s.tick(t += 1000);
+    CHECK(said.back().find("Pad 8: tap") == 0);
+    pad(47, true);
+    pad(47, false);
+    t += 100;
+    pad(47, true);
+    pad(47, false);
+    CHECK(said.back() == "Help mode off");
+    s.onMidi(bend(0, -6872), t);  // the knob moved in help mode: only the new click counts
+    s.tick(t += 20);
+    CHECK(osc.size() == 1 && osc[0].address == "/1/volume1");
+
+    // The top row, once given control changes 102-109: rows, channel moves, undo, Main out volume;
+    // with pad 8 held, snapshots.
+    navs.clear();
+    osc.clear();
+    pad(102, true);
+    pad(106, true);
+    pad(107, true);
+    CHECK((navs == std::vector<Nav>{Nav::RowInputs, Nav::ChannelNext}));
+    CHECK(runs.size() == 1 && runs[0].action == voice::Action::Undo);
+    pad(47, true);
+    pad(104, true);
+    pad(47, false);
+    CHECK(runs.size() == 2 && runs[1].action == voice::Action::Snapshot && runs[1].snapshot == 3);
+    pad(109, true);
+    CHECK(said.back() == "Main out level not known yet");
+    s.onOsc(OscMessage::withFloat("/1/mastervolume", static_cast<float>(scale::dbToFader(-10.0))));
+    pad(109, true);
+    pad(108, true);
+    pad(108, true);
+    s.tick(t += 20);
+    CHECK(osc.size() == 1 && osc[0].address == "/1/mastervolume" && near(scale::faderToDb(osc[0].number()), -11.0, 0.05));
+
+    // KNOBS off: a knob sends 64 then 65 on the first port. That is said (not every click), and the
+    // next Mackie Control knob message says that Mackie mode is on.
+    said.clear();
+    pad(10, false);  // value 0: not a knob click
+    CHECK(said.empty());
+    s.onPadMidi(Bytes{0xB0, 10, 64}, t);
+    s.onPadMidi(Bytes{0xB0, 10, 65}, t);
+    s.onPadMidi(Bytes{0xB0, 18, 64}, t += 100);
+    CHECK(said.size() == 1 && said[0] == "Booth: the knobs are not in Mackie mode. In Control Mode, press KNOBS.");
+    s.onMidi(Bytes{0xB0, 0x12, 0x01}, t += 1000);  // top knob 3, first turn
+    CHECK(said.size() == 2 && said[1] == "Mackie mode on. Channel 3, pan Center");
+    s.onMidi(Bytes{0xB0, 0x12, 0x01}, t += 100);
+    s.tick(t += 20);
+    CHECK(said.size() == 2);  // the second turn changes the pan, without saying "Mackie mode on" again
+    // Through a MIDI interface the knobs may share the port: CC 18 at 64 then 65 is not top knob 3.
+    osc.clear();
+    s.onMidi(Bytes{0xB0, 0x12, 64}, t += 6000);
+    s.onMidi(Bytes{0xB0, 0x12, 65}, t);
+    s.tick(t += 20);
+    CHECK(osc.empty());
+    CHECK(said.back().find("not in Mackie mode") != std::string::npos);
 }
 
 int main() {
@@ -1377,6 +1597,7 @@ int main() {
     testFeedback();
     testWorkspace();
     testMackie();
+    testBeatStepPro();
     testRenameLearned();
     testUdpLoopback();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

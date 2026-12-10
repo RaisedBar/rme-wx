@@ -1,8 +1,10 @@
 // A MIDI input and output pair for a control surface.
 //
 // Windows: the Windows multimedia MIDI API (WinMM). It works with USB surfaces (Mackie Control
-// Universal, Behringer X-Touch) and with virtual ports such as loopMIDI. A WinMM port can be
-// open in one program at a time, so a surface that TotalMix FX uses cannot be opened here.
+// Universal, Behringer X-Touch) and with virtual ports such as loopMIDI. Without Windows MIDI
+// Services a WinMM port can be open in one program at a time, so a surface that TotalMix FX uses
+// cannot be opened here; with it (seen on Windows 11 in December 2026) several programs can share
+// an input.
 // Messages arrive on a WinMM thread and wait in a queue until take() is called from the GUI
 // timer, as the OSC socket is polled.
 //

@@ -11,6 +11,19 @@
 #include <utility>
 #include <vector>
 
+// One control surface: a Mackie Control surface on these MIDI ports (names as Windows lists them,
+// chosen only by the user). Its output may be empty (no faders, lights or display). An Arturia
+// BeatStep Pro also has a pads input (may be the same port as the input) and never an output.
+struct SurfaceSettings {
+    wxString name;  // as the user calls it, for example "Desk" or "Drum booth"
+    bool enabled = true;
+    bool beatStepPro = false;
+    wxString input;
+    wxString output;
+    wxString padInput;
+    bool operator==(const SurfaceSettings&) const = default;
+};
+
 struct Settings {
     // TotalMix FX: Options > Settings > OSC. "Remote Controller Address" must be this
     // computer; TotalMix's "Port incoming" is sendPort and "Port outgoing" is receivePort.
@@ -37,11 +50,8 @@ struct Settings {
     // A specific microphone by name; empty = any headset.
     wxString voiceDevice;
 
-    // Control surface (TotalMix > Control Surface, Windows): a Mackie Control surface on these MIDI
-    // ports (names as Windows lists them). Its output may be empty (no faders, lights or display).
-    bool surfaceEnabled = false;
-    wxString surfaceInput;
-    wxString surfaceOutput;
+    // Control surfaces (TotalMix > Control Surfaces, Windows). They all control the Mixer tab's bank.
+    std::vector<SurfaceSettings> surfaces;
 
     // Mixer > Check for Noise: channels louder than this (dB) are reported, after listening
     // to each bank for this many seconds.

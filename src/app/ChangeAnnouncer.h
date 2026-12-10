@@ -8,7 +8,6 @@
 #include <wx/timer.h>
 #include <wx/window.h>
 
-#include <utility>
 #include <vector>
 
 class ChangeAnnouncer : public wxEvtHandler {
@@ -21,7 +20,9 @@ public:
 
     // 'key' identifies what changed (e.g. the NRPN and part); a newer text for the same key
     // replaces the waiting one, so only the latest value of each parameter is spoken.
-    void post(const wxString& key, const wxString& text);
+    // settleMs: wait at least this long after the last change instead (a control surface's knob is
+    // turned a click at a time); it stays with the key until the text is spoken.
+    void post(const wxString& key, const wxString& text, int settleMs = 0);
 
 private:
     void flush();
@@ -29,5 +30,9 @@ private:
     wxWindow* source_;
     wxTimer timer_;
     int delayMs_ = 50;
-    std::vector<std::pair<wxString, wxString>> pending_;  // key, text (in order of first change)
+    struct Pending {
+        wxString key, text;
+        int settleMs = 0;
+    };
+    std::vector<Pending> pending_;  // in order of first change
 };

@@ -19,6 +19,18 @@ constexpr int64_t kSubmixPendingMs = 1500;
 constexpr float kPanStep = 0.01f;
 // TotalMix FX's answers to a change from the surface are said for this long.
 constexpr int64_t kAwaitMs = 1500;  // per V-Pot step: L100 to R100 in 100 steps
+// Two presses of shift at most this far apart are a double tap.
+constexpr int64_t kDoubleTapMs = 400;
+
+// Index: pad - 1. Pad 8 (index 7) is the shift pad.
+const char* const kPadJobs[bsp::kPads] = {
+    "previous bank", "next bank", "previous submix", "next submix", "dim", "mono", "global mute", "",
+    "Inputs row", "Playbacks row", "Outputs row", "move the bank back one channel", "move the bank on one channel",
+    "TotalMix FX undo", "Main out volume down", "Main out volume up"};
+const char* const kShiftPadJobs[bsp::kPads] = {
+    "previous row", "next row", "say the submix", "say the row and the channels", "talkback", "speaker B",
+    "global solo", "", "load snapshot 1", "load snapshot 2", "load snapshot 3", "load snapshot 4",
+    "load snapshot 5", "load snapshot 6", "load snapshot 7", "load snapshot 8"};
 
 const char* const kRowNames[3] = {"Inputs", "Playbacks", "Outputs"};
 
@@ -164,6 +176,11 @@ std::string lcdCell(const std::string& text) {
 
 Surface::Surface(SurfaceHost host) : host_(std::move(host)) { refresh(); }
 
+void Surface::setModel(Model model) {
+    model_ = model;
+    refresh();
+}
+
 void Surface::setBankSize(int strips) { bankSize_ = std::clamp(strips, 1, kStrips); }
 
 void Surface::setSubmixes(std::vector<std::pair<int, std::string>> submixes) { submixes_ = std::move(submixes); }
@@ -173,6 +190,20 @@ void Surface::refresh() {
     ringSent_.fill(-1);
     ledSent_.fill(-1);
     lcdSent_[0] = lcdSent_[1] = "\x01";  // differs from any text
+    knobLast_.fill(-1);  // a knob's first reading after (re)connecting only says its channel
+    mid_.fill(-1000000);
+    knobsWrong_ = false;
+    prefix_.clear();
+    topTurned_.fill(false);
+    shiftDown_ = shiftUsed_ = tapPending_ = false;
+}
+
+void Surface::toggleHelp() {
+    help_ = !help_;
+    const std::string shift = model_ == Model::BeatStepPro ? "pad 8" : "Shift";
+    say(help_ ? "Help mode on: controls say what they do and change nothing. Press " + shift +
+                    " twice to leave."
+              : std::string("Help mode off"));
 }
 
 std::string Surface::stripName(int strip) const {
@@ -183,13 +214,17 @@ std::string Surface::stripName(int strip) const {
 }
 
 std::string Surface::position() const {
+    const std::string rest = rowAndChannels();
+    return (submix_.empty() ? std::string("Submix not known yet") : "Submix " + submix_) + (rest.empty() ? "" : ", " + rest);
+}
+
+std::string Surface::rowAndChannels() const {
     std::string text;
     auto add = [&text](const std::string& part) {
         if (part.empty()) return;
         if (!text.empty()) text += ", ";
         text += part;
     };
-    add(submix_.empty() ? std::string("Submix not known yet") : "Submix " + submix_);
     add(row_ >= 0 ? std::string(kRowNames[row_]) + " row" : std::string());
     std::string first, last;
     for (int i = 0; i < bankSize_; ++i) {
@@ -220,7 +255,10 @@ void Surface::confirm(const std::string& address, const std::string& text) {
 }
 
 void Surface::say(const std::string& text) {
-    if (host_.say && !text.empty()) host_.say(text);
+    if (text.empty()) return;
+    const std::string full = prefix_ + text;
+    prefix_.clear();
+    if (host_.say) host_.say(full);
 }
 
 int Surface::submixIndex() const {
@@ -238,7 +276,10 @@ void Surface::onOsc(const OscMessage& m) {
     if (int n = stripNumber(a, "/1/volume")) {
         if (!m.hasNumber()) return;
         Strip& s = strips_[static_cast<size_t>(n - 1)];
-        s.volume = number();
+        // A BeatStep Pro knob changes the volume step by step from what the app has: an echo of an
+        // earlier step, arriving after a later one was sent, would undo that step.
+        const bool turning = model_ == Model::BeatStepPro && s.haveVolume && nowMs_ - s.movedMs < kHoldMs;
+        if (!turning) s.volume = number();
         s.haveVolume = true;
         confirm(a, stripName(n - 1) + " Volume " + scale::formatDb(scale::faderToDb(s.volume)));
         return;
@@ -320,18 +361,54 @@ void Surface::onOsc(const OscMessage& m) {
 // ---- From the surface ---------------------------------------------------------------------
 
 void Surface::onMidi(const uint8_t* data, size_t size, int64_t nowMs) {
+    // A BeatStep Pro sends its buttons and top knobs on channel 1. Through a MIDI interface its
+    // sequencers may share the port: notes on other channels must not solo or mute.
+    if (model_ == Model::BeatStepPro && size > 0 && (data[0] & 0xF0) != 0xE0 && (data[0] & 0x0F) != 0) return;
+    if (model_ == Model::BeatStepPro && size >= 3 && data[0] == 0xB0) {
+        // A Control Mode knob (KNOBS off) on a port shared with the pads: 64, then 63 or 65.
+        const int cc = data[1] & 0x7F;
+        if ((data[2] & 0x7F) == 64) {
+            nowMs_ = nowMs;
+            mid_[static_cast<size_t>(cc)] = nowMs;
+            knobsNotMackie();
+            return;
+        }
+        if (nowMs - mid_[static_cast<size_t>(cc)] < 50) return;
+    }
     const auto e = parse(data, size);
     if (!e) return;
     nowMs_ = nowMs;
+    // A Mackie Control knob message after the knobs were seen outside Mackie mode: KNOBS is on now.
+    if (model_ == Model::BeatStepPro && knobsWrong_ && (e->type == Event::Type::Fader || e->type == Event::Type::VPot)) {
+        knobsWrong_ = false;
+        prefix_ = "Mackie mode on. ";
+    }
     switch (e->type) {
         case Event::Type::Button:
             if (e->down) onButton(e->index);
             break;
         case Event::Type::Touch: onTouch(e->index, e->down, nowMs); break;
-        case Event::Type::Fader: onFader(e->index, e->value, nowMs); break;
+        case Event::Type::Fader:
+            if (model_ == Model::BeatStepPro && e->index < kStrips)
+                onKnob(e->index, e->value);
+            else
+                onFader(e->index, e->value, nowMs);
+            break;
         case Event::Type::VPot: onVPot(e->index, e->value); break;
         case Event::Type::Jog: onJog(e->value); break;
     }
+    if (!prefix_.empty()) {  // nothing else was said
+        prefix_.clear();
+        say("Mackie mode on");
+    }
+}
+
+void Surface::knobsNotMackie() {
+    knobsWrong_ = true;
+    if (nowMs_ - knobsWrongSaidMs_ < 5000) return;  // a turn sends many: say it now and then
+    knobsWrongSaidMs_ = nowMs_;
+    say((name_.empty() ? std::string() : name_ + ": ") +
+        "the knobs are not in Mackie mode. In Control Mode, press KNOBS.");
 }
 
 void Surface::onTouch(int fader, bool down, int64_t nowMs) {
@@ -355,6 +432,16 @@ void Surface::onFader(int fader, int value, int64_t nowMs) {
     const bool master = fader == kMasterFader;
     if (!master && !active(fader)) return;
     Strip& s = master ? master_ : strips_[static_cast<size_t>(fader)];
+    if (help_) {
+        // Said when it starts to move, not for every step; the motor puts it back afterwards.
+        if (nowMs - s.movedMs >= kHoldMs)
+            say((master ? std::string("Master fader: Main out volume")
+                        : "Fader " + std::to_string(fader + 1) + ": volume of " + stripName(fader)) +
+                (s.haveVolume ? ", now " + scale::formatDb(scale::faderToDb(s.volume)) : std::string()));
+        s.movedMs = nowMs;
+        faderSent_[static_cast<size_t>(fader)] = -1;
+        return;
+    }
     if (!begin()) {
         // Refused: the motor goes back to where TotalMix FX has the fader.
         faderSent_[static_cast<size_t>(fader)] = -1;
@@ -367,13 +454,177 @@ void Surface::onFader(int fader, int value, int64_t nowMs) {
 }
 
 void Surface::onVPot(int strip, int steps) {
+    if (help_) {
+        const std::string name = (model_ == Model::BeatStepPro ? "Top knob " : "V-Pot ") + std::to_string(strip + 1);
+        say(active(strip) ? name + ": pan of " + stripName(strip) + ", now " +
+                                scale::formatPan(strips_[static_cast<size_t>(strip)].pan)
+                          : name + ": no channel");
+        return;
+    }
+    if (model_ == Model::BeatStepPro && !topTurned_[static_cast<size_t>(strip)]) {
+        // No touch to say which channel it is on: the first turn says that and changes nothing.
+        topTurned_[static_cast<size_t>(strip)] = true;
+        say(active(strip) ? stripName(strip) + ", pan " + scale::formatPan(strips_[static_cast<size_t>(strip)].pan)
+                          : "No channel: the bank has " + std::to_string(bankSize_) + " strips");
+        return;
+    }
     if (!active(strip) || steps == 0 || !begin()) return;
     Strip& s = strips_[static_cast<size_t>(strip)];
     s.pan = std::clamp(s.pan + static_cast<float>(steps) * kPanStep, 0.0f, 1.0f);
     s.sendPan = s.pan;
 }
 
-void Surface::onJog(int steps) { pendingJog_ += steps; }
+void Surface::onKnob(int strip, int value) {
+    int& last = knobLast_[static_cast<size_t>(strip)];
+    const int before = last;
+    last = value;
+    if (!active(strip)) {
+        if (before < 0) say("No channel: the bank has " + std::to_string(bankSize_) + " strips");
+        return;
+    }
+    Strip& s = strips_[static_cast<size_t>(strip)];
+    if (help_) {
+        say("Bottom knob " + std::to_string(strip + 1) + ": volume of " + stripName(strip) +
+            (s.haveVolume ? ", now " + scale::formatDb(scale::faderToDb(s.volume)) : std::string()));
+        return;
+    }
+    if (before < 0 || !s.haveVolume) {
+        // Which way it was turned is not known yet: say where it is, as touching a fader does.
+        say(stripName(strip) + ", " +
+            (s.haveVolume ? scale::formatDb(scale::faderToDb(s.volume)) : std::string("level not known yet")));
+        return;
+    }
+    int delta = value - before;
+    // At either end the knob repeats its end value for each further click.
+    if (delta == 0) delta = value < (kFaderMax + 1) / 2 ? -bsp::kKnobClick : bsp::kKnobClick;
+    if (!begin()) return;
+    const float v = std::clamp(s.volume + static_cast<float>(delta) / kFaderMax, 0.0f, 1.0f);
+    if (v == s.volume) return;  // already at the end of the fader
+    s.volume = v;
+    s.sendVolume = v;
+    s.movedMs = nowMs_;
+}
+
+void Surface::onPadMidi(const uint8_t* d, size_t size, int64_t nowMs) {
+    if (model_ != Model::BeatStepPro || !d || size < 3 || d[0] != 0xB0) return;  // control change, channel 1
+    const int cc = d[1] & 0x7F, value = d[2] & 0x7F;
+    nowMs_ = nowMs;
+    int pad = -1;
+    if (cc >= bsp::kPadCc && cc < bsp::kPadCc + 8) pad = cc - bsp::kPadCc;
+    if (cc >= bsp::kTopPadCc && cc < bsp::kTopPadCc + 8) pad = 8 + cc - bsp::kTopPadCc;
+    if (pad >= 0) {
+        onPad(pad, value > 0);
+        return;
+    }
+    // A knob in Control Mode without KNOBS sends 64 and then 63 or 65. (Pads and the transport
+    // buttons send 127 and 0.)
+    if (value == 64) knobsNotMackie();
+}
+
+void Surface::onPad(int pad, bool down) {
+    if (pad == bsp::kShiftPad) {
+        if (down) {
+            shiftDown_ = true;
+            shiftUsed_ = false;
+            if (tapPending_ && nowMs_ - tapMs_ <= kDoubleTapMs) {
+                tapPending_ = false;
+                shiftUsed_ = true;  // its release is not another tap
+                toggleHelp();
+            }
+        } else {
+            if (shiftDown_ && !shiftUsed_) {
+                // Tapped on its own: said at tick() unless a second tap follows.
+                tapPending_ = true;
+                tapMs_ = nowMs_;
+            }
+            shiftDown_ = false;
+        }
+        return;
+    }
+    if (!down) return;
+    const bool shift = shiftDown_;
+    if (shift) shiftUsed_ = true;
+    if (help_) {
+        const std::string name = "Pad " + std::to_string(pad + 1);
+        if (shift)
+            say("Pad 8 and " + name + ": " + kShiftPadJobs[pad]);
+        else
+            say(name + ": " + kPadJobs[pad] + ". With pad 8 held: " + kShiftPadJobs[pad]);
+        return;
+    }
+    auto nav = [this](Nav where) {
+        if (host_.navigate) host_.navigate(where);
+    };
+    switch (pad) {
+        case 0: nav(shift ? Nav::RowPrev : Nav::BankPrev); return;
+        case 1: nav(shift ? Nav::RowNext : Nav::BankNext); return;
+        case 2:
+            if (shift)
+                say(submix_.empty() ? std::string("Submix not known yet") : "Submix " + submix_);
+            else
+                pendingJog_ -= 1;
+            return;
+        case 3:
+            if (shift) {
+                const std::string where = rowAndChannels();
+                say(where.empty() ? std::string("Row not known yet") : where);
+            } else {
+                pendingJog_ += 1;
+            }
+            return;
+        case 4: trigger(shift ? "/1/mainTalkback" : "/1/mainDim"); return;
+        case 5: trigger(shift ? "/1/mainSpeakerB" : "/1/mainMono"); return;
+        case 6: trigger(shift ? "/1/globalSolo" : "/1/globalMute"); return;
+        default: break;
+    }
+    if (shift) {  // top row with pad 8: snapshots 1-8
+        voice::Command c;
+        c.action = voice::Action::Snapshot;
+        c.snapshot = pad - 7;
+        if (host_.run) host_.run(c);
+        return;
+    }
+    switch (pad) {
+        case 8: nav(Nav::RowInputs); return;
+        case 9: nav(Nav::RowPlaybacks); return;
+        case 10: nav(Nav::RowOutputs); return;
+        case 11: nav(Nav::ChannelPrev); return;
+        case 12: nav(Nav::ChannelNext); return;
+        case 13: {
+            voice::Command c;
+            c.action = voice::Action::Undo;
+            if (host_.run) host_.run(c);
+            return;
+        }
+        case 14: stepMainVolume(-bsp::kMainStepDb); return;
+        case 15: stepMainVolume(bsp::kMainStepDb); return;
+        default: return;
+    }
+}
+
+void Surface::stepMainVolume(double db) {
+    if (!master_.haveVolume) {
+        say("Main out level not known yet");
+        return;
+    }
+    const double now = scale::faderToDb(master_.volume);
+    const float v = static_cast<float>(scale::dbToFader(std::clamp(now + db, scale::kFaderMinDb, scale::kFaderMaxDb)));
+    if (v == master_.volume) {
+        say("Main out volume " + scale::formatDb(now) + (db > 0 ? ", highest" : ", lowest"));
+        return;
+    }
+    if (!begin()) return;
+    master_.volume = v;
+    master_.sendVolume = v;
+    master_.movedMs = nowMs_;
+}
+
+void Surface::onJog(int steps) {
+    if (help_)
+        say("Jog wheel: previous or next submix");
+    else
+        pendingJog_ += steps;
+}
 
 void Surface::stepSubmix(int steps) {
     if (submixes_.empty()) {
@@ -415,6 +666,19 @@ void Surface::trigger(const std::string& address) {
 }
 
 void Surface::onButton(int n) {
+    if (n == note::kShift) {
+        if (nowMs_ - shiftPressMs_ <= kDoubleTapMs) {
+            shiftPressMs_ = -1000000;
+            toggleHelp();
+        } else {
+            shiftPressMs_ = nowMs_;
+        }
+        return;
+    }
+    if (help_) {
+        say(buttonHelp(n));
+        return;
+    }
     auto strip = [n](int base) { return n >= base && n < base + kStrips ? n - base : -1; };
     auto nav = [this](Nav where) {
         if (host_.navigate) host_.navigate(where);
@@ -500,10 +764,62 @@ void Surface::onButton(int n) {
     if (!name.empty()) say(name + ", not used");
 }
 
+std::string Surface::buttonHelp(int n) const {
+    std::string name = buttonName(n);
+    if (name.empty()) name = "Note " + std::to_string(n);
+    auto strip = [n](int base) { return n >= base && n < base + kStrips ? n - base : -1; };
+    // The BeatStep Pro's step buttons: odd ones are Solo 1-8, even ones Mute 1-8.
+    if (model_ == Model::BeatStepPro) {
+        if (int i = strip(note::kSolo); i >= 0) name = "Step " + std::to_string(2 * i + 1);
+        if (int i = strip(note::kMute); i >= 0) name = "Step " + std::to_string(2 * i + 2);
+    }
+    auto onStrip = [&](int i, const std::string& what) {
+        return name + ": " + (active(i) ? what + " " + stripName(i) : std::string("no channel"));
+    };
+    if (int i = strip(note::kRec); i >= 0) return onStrip(i, "on the Outputs row, make the submix");
+    if (int i = strip(note::kSolo); i >= 0) return onStrip(i, row_ == 2 ? "cue" : "solo");
+    if (int i = strip(note::kMute); i >= 0) return onStrip(i, "mute");
+    if (int i = strip(note::kSelect); i >= 0) return onStrip(i, "select");
+    if (int i = strip(note::kVPotPush); i >= 0) return onStrip(i, "centre the pan of");
+    if (n >= note::kF1 && n < note::kF1 + 8) return name + ": load snapshot " + std::to_string(n - note::kF1 + 1);
+    const char* job = nullptr;
+    switch (n) {
+        case note::kUndo: job = "TotalMix FX undo"; break;
+        case note::kCursorUp: job = "previous row"; break;
+        case note::kCursorDown: job = "next row"; break;
+        case note::kViewInputs: job = "Inputs row"; break;
+        case note::kViewAudioTracks: job = "Playbacks row"; break;
+        case note::kViewOutputs: job = "Outputs row"; break;
+        case note::kBankLeft:
+        case note::kCursorLeft: job = "previous bank"; break;
+        case note::kBankRight:
+        case note::kCursorRight: job = "next bank"; break;
+        case note::kChannelLeft:
+        case note::kRewind: job = "move the bank back one channel"; break;
+        case note::kChannelRight:
+        case note::kFastForward: job = "move the bank on one channel"; break;
+        case note::kNameValue: job = "say the submix, the row and the channels"; break;
+        case note::kAssignEq: job = "global mute"; break;
+        case note::kAssignPlugin: job = "global solo"; break;
+        case note::kStop: job = "dim"; break;
+        case note::kPlay: job = "talkback"; break;
+        case note::kAssignPan: job = "mono"; break;
+        case note::kFlip: job = "speaker B"; break;
+        default: job = "not used"; break;
+    }
+    return name + ": " + job;
+}
+
 // ---- To TotalMix FX and back to the surface -------------------------------------------------
 
 void Surface::tick(int64_t nowMs) {
     nowMs_ = nowMs;
+    if (tapPending_ && nowMs - tapMs_ > kDoubleTapMs) {
+        tapPending_ = false;
+        say(help_ ? std::string("Pad 8: tap to hear where you are, press twice to leave help mode, hold for the "
+                                "second job of pads 1 to 7")
+                  : position());
+    }
     if (chosenIndex_ >= 0 && (nowMs - chosenMs_ >= kSubmixPendingMs || submixIndex() == chosenIndex_)) chosenIndex_ = -1;
     if (pendingJog_ != 0) {
         const int steps = pendingJog_;
@@ -531,7 +847,7 @@ void Surface::sendLed(int noteNumber, bool on) {
 }
 
 void Surface::render(int64_t nowMs) {
-    if (!host_.sendMidi) return;
+    if (!host_.sendMidi || model_ == Model::BeatStepPro) return;  // nothing goes back to a BeatStep Pro
     auto fader = [&](int index, const Strip& s, bool show) {
         if (show && (s.touched || nowMs - s.movedMs < kHoldMs)) return;  // the hand has it
         const int pos = show && s.haveVolume ? faderPosition(s.volume) : 0;

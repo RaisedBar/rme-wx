@@ -19,6 +19,9 @@
 //   <Log incoming="1" levels="0"/>
 //   <Announcements debounceSeconds="0.5"/>       <!-- 0 to 5 seconds -->
 //   <Voice enabled="0" wakeWord="TotalMix" minConfidence="0.5" device=""/>
+//   <Surfaces>                                   <!-- TotalMix > Control Surfaces -->
+//     <Surface name="Desk" enabled="1" model="MackieControl" input="..." output="..." padInput=""/>...
+//   </Surfaces>                                  <!-- (earlier versions: one <Surface> here) -->
 //   <NoiseCheck thresholdDb="-80" listenSeconds="2"/>
 //   <Rename quickWorkspace="1"/>                 <!-- 1 to 30 -->
 //   <Layout>                                     <!-- written by the app after a submix scan -->
@@ -118,10 +121,27 @@ bool SettingsStore::load(Settings& out, wxString& error) {
             s.voiceMinConfidence = v;
         s.voiceDevice = voice->GetAttribute("device").Trim().Trim(false);
     }
-    if (wxXmlNode* surface = findChild(root, "Surface")) {
-        attrBool(surface, "enabled", s.surfaceEnabled);
-        s.surfaceInput = surface->GetAttribute("input").Trim().Trim(false);
-        s.surfaceOutput = surface->GetAttribute("output").Trim().Trim(false);
+    auto readSurface = [](const wxXmlNode* n, int number) {
+        SurfaceSettings c;
+        c.name = n->GetAttribute("name").Trim().Trim(false);
+        if (c.name.empty()) c.name = wxString::Format("Surface %d", number);
+        attrBool(n, "enabled", c.enabled);
+        c.beatStepPro = n->GetAttribute("model").Trim().Trim(false) == "BeatStepPro";
+        c.input = n->GetAttribute("input").Trim().Trim(false);
+        c.output = n->GetAttribute("output").Trim().Trim(false);
+        c.padInput = n->GetAttribute("padInput").Trim().Trim(false);
+        return c;
+    };
+    if (wxXmlNode* list = findChild(root, "Surfaces")) {
+        for (wxXmlNode* n = list->GetChildren(); n; n = n->GetNext())
+            if (n->GetType() == wxXML_ELEMENT_NODE && n->GetName() == "Surface")
+                s.surfaces.push_back(readSurface(n, static_cast<int>(s.surfaces.size()) + 1));
+    } else if (wxXmlNode* surface = findChild(root, "Surface")) {
+        // Earlier versions had one surface, off unless enabled="1".
+        SurfaceSettings c = readSurface(surface, 1);
+        c.enabled = false;
+        attrBool(surface, "enabled", c.enabled);
+        if (!c.input.empty() || c.enabled) s.surfaces.push_back(c);
     }
     if (wxXmlNode* noise = findChild(root, "NoiseCheck")) {
         attrLong(noise, "thresholdDb", -140, 0, s.noiseThresholdDb);
@@ -200,11 +220,18 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     voice->AddAttribute("wakeWord", in.wakeWord);
     voice->AddAttribute("minConfidence", wxString::FromCDouble(in.voiceMinConfidence));
     voice->AddAttribute("device", in.voiceDevice);
-    addComment(root, " Control surface: a Mackie Control surface on these MIDI ports (TotalMix > Control Surface). ");
-    wxXmlNode* surface = addElement(root, "Surface");
-    surface->AddAttribute("enabled", in.surfaceEnabled ? "1" : "0");
-    surface->AddAttribute("input", in.surfaceInput);
-    surface->AddAttribute("output", in.surfaceOutput);
+    addComment(root, " Control surfaces (TotalMix > Control Surfaces), all on the Mixer tab's bank. model: "
+                     "MackieControl or BeatStepPro (Arturia BeatStep Pro: padInput is the port its pads send on). ");
+    wxXmlNode* surfaces = addElement(root, "Surfaces");
+    for (const SurfaceSettings& c : in.surfaces) {
+        wxXmlNode* surface = addElement(surfaces, "Surface");
+        surface->AddAttribute("name", c.name);
+        surface->AddAttribute("enabled", c.enabled ? "1" : "0");
+        surface->AddAttribute("model", c.beatStepPro ? "BeatStepPro" : "MackieControl");
+        surface->AddAttribute("input", c.input);
+        surface->AddAttribute("output", c.output);
+        surface->AddAttribute("padInput", c.padInput);
+    }
     addComment(root, " Mixer > Check for Noise: report channels louder than thresholdDb (-140 to 0), listening to each "
                      "bank for listenSeconds (1 to 10). ");
     wxXmlNode* noise = addElement(root, "NoiseCheck");

@@ -1,4 +1,4 @@
-"""End-to-end test of TotalMix Access's Mackie Control support, without hardware.
+r"""End-to-end test of TotalMix Access's Mackie Control support, without hardware.
 
 Plays a fake TotalMix FX (OSC on UDP: listens on 7002, sends to 9001) and a fake Mackie Control
 surface (sends on the loopMIDI port MCU2DAW, listens on DAW2MCU). Starts the app with a test
@@ -127,12 +127,25 @@ def midi_open():
     winmm.midiInStart(hin)
 def midi(*b): winmm.midiOutShortMsg(hout, b[0] | (b[1] << 8) | ((b[2] if len(b) > 2 else 0) << 16)); time.sleep(0.03)
 
+# A second fake surface, "Booth", on the loopMIDI ports DAW2Display (it sends) and Display2DAW.
+feedback2 = []
+hin2, hout2 = wt.HANDLE(), wt.HANDLE()
+def on_in2(h, msg, inst, p1, p2):
+    if msg == 0x3C3: feedback2.append(bytes([p1 & 0xFF, (p1 >> 8) & 0x7F, (p1 >> 16) & 0x7F]))
+cb2 = MIDIINPROC(on_in2)
+def midi_open2():
+    assert winmm.midiOutOpen(ctypes.byref(hout2), find("out", "DAW2Display"), 0, 0, 0) == 0
+    assert winmm.midiInOpen(ctypes.byref(hin2), find("in", "Display2DAW"), ctypes.cast(cb2, ctypes.c_void_p), 0, 0x30000) == 0
+    winmm.midiInStart(hin2)
+def midi2(*b): winmm.midiOutShortMsg(hout2, b[0] | (b[1] << 8) | ((b[2] if len(b) > 2 else 0) << 16)); time.sleep(0.03)
+
 # ---- Test -------------------------------------------------------------------------------
 SETTINGS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <TotalMixAccess version="1">
   <Osc host="127.0.0.1" sendPort="7002" receivePort="9001"/>
   <Mixer bankSize="8"/>
   <Log incoming="1" levels="0"/>
+  <!-- The single-surface format of earlier versions: read as surface "Surface 1". -->
   <Surface enabled="1" input="MCU2DAW" output="DAW2MCU"/>
   <Layout>
     <Row row="0" last="AN 8">""" + "".join(f'<Strip name="AN {n}"/>' for n in range(1, 9)) + """</Row>
@@ -143,6 +156,16 @@ SETTINGS_XML = """<?xml version="1.0" encoding="UTF-8"?>
   <FeedbackPairs confirmed="1"/>
 </TotalMixAccess>
 """
+# The current format: two surfaces, both on the Mixer tab's bank.
+SETTINGS_TWO = SETTINGS_XML.replace(
+    '''  <!-- The single-surface format of earlier versions: read as surface "Surface 1". -->
+  <Surface enabled="1" input="MCU2DAW" output="DAW2MCU"/>''',
+    '''  <Surfaces>
+    <Surface name="Desk" enabled="1" model="MackieControl" input="MCU2DAW" output="DAW2MCU" padInput=""/>
+    <Surface name="Booth" enabled="1" model="MackieControl" input="DAW2Display" output="Display2DAW" padInput=""/>
+    <Surface name="Spare" enabled="0" model="BeatStepPro" input="No such port" output="" padInput=""/>
+  </Surfaces>''')
+assert SETTINGS_TWO != SETTINGS_XML
 failures = 0
 def check(cond, what):
     global failures
@@ -165,7 +188,7 @@ try:
     tm = FakeTotalMix()
     midi_open()
     proc = subprocess.Popen([APP], env=dict(os.environ, TOTALMIX_SPEECH_LOG=SPEECH))
-    check(wait_said(lambda l: l == "Control surface connected", 8) is not None, "says the surface is connected")
+    check(wait_said(lambda l: l == "Surface 1 connected", 8) is not None, "says the surface is connected")
     time.sleep(3)  # connection check and the saved names' check
     print("  speech so far:", speech())
 
@@ -231,6 +254,32 @@ try:
     check(bytes([0x90, 0x11, 0x7F]) in feedback, "the Mute 2 light comes on")
     text = b"".join(lcd)
     check(b"PB 1" in text and b"PB 8" in text, f"the display shows the channel names ({len(lcd)} messages)")
+    print("  speech:", speech())
+
+    # ---- Two surfaces: what one changes, the other follows ----
+    proc.terminate(); proc.wait(5); proc = None
+    with open(SETTINGS, "w", encoding="utf-8") as f: f.write(SETTINGS_TWO)
+    with open(SPEECH, "w"): pass
+    midi_open2()
+    proc = subprocess.Popen([APP], env=dict(os.environ, TOTALMIX_SPEECH_LOG=SPEECH))
+    check(wait_said(lambda l: l == "Desk connected", 8) is not None, "says Desk is connected")
+    check(wait_said(lambda l: l == "Booth connected", 8) is not None, "says Booth is connected")
+    check(wait_said(lambda l: "Spare" in l, 0.5) is None, "a surface that is off is not opened")
+    time.sleep(3)
+    feedback.clear(); feedback2.clear()
+    with open(SPEECH, "w"): pass
+    for v in (6000, 9000): midi2(0xE1, v & 0x7F, v >> 7)  # Booth: fader 2
+    time.sleep(0.8)
+    vols = tm.got("/1/volume2")
+    check(vols and abs(vols[-1][0] - 9000 / 16383) < 0.001, "Booth's fader 2 reaches TotalMix FX")
+    check(bytes([0xE1, 9000 & 0x7F, 9000 >> 7]) in feedback, "Desk's motor fader 2 follows")
+    midi(0x90, 0x12, 0x7F); midi(0x90, 0x12, 0x00)  # Desk: Mute 3
+    time.sleep(0.5)
+    check(tm.got("/1/mute/1/3") and tm.got("/1/mute/1/3")[-1][0] == 1.0, "Desk's Mute 3 reaches TotalMix FX")
+    check(bytes([0x90, 0x12, 0x7F]) in feedback2, "Booth's Mute 3 light comes on")
+    said = wait_said(lambda l: "Mute" in l)
+    check(said is not None and said.endswith("Mute on"), f"the mute is said once: {said!r}")
+    check(sum(1 for l in speech() if "Mute" in l) == 1, "only one surface says it")
     print("  speech:", speech())
 finally:
     stopping = True

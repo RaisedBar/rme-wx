@@ -32,3 +32,17 @@ and the page switch.
   so only one is spoken. Without this, a change just after a row or bank change was silent, because the
   app's quiet period hides TotalMix FX's page refresh.
 - `tools/surface-test.py` tests it end to end. `TOTALMIX_SPEECH_LOG=<file>` logs every announcement.
+- An Arturia BeatStep Pro is a second model (`Model::BeatStepPro`, tested on the user's unit 10 December 2026;
+  what it sends is in the comment at the top of `Mackie.h`). Its bottom knobs ignore pitch bend sent back, so
+  they are used as relative; its pads come on a second input (`MainFrame::pads_`); nothing is ever sent to it,
+  so its sequencers are not disturbed. On this PC Windows MIDI Services lets two programs open one MIDI input.
+  `tools/midi-monitor.py` logs what a device sends.
+- Any number of surfaces (decided 10 December 2026: a shared view). Each is a `MainFrame::SurfaceLink` with its own
+  `Surface`, ports and retries; all get the same OSC and drive the same page-1 bank, row and submix. Giving each
+  its own view would need one TotalMix FX OSC remote per surface; the user may want that later, as a per-surface
+  option.
+- Surface ports are only ever chosen by the user in TotalMix > Control Surfaces and saved; never pick them
+  automatically (decided 10 December 2026). The user has two BeatStep Pros, normally on a MIDI interface whose
+  ports they name, so the Mackie and pads inputs may be one port (`MainFrame::padsOnMain_`).
+- Help mode (shift twice: Shift on a Mackie Control, pad 8 on the BeatStep Pro): controls say what they do and
+  change nothing.

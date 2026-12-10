@@ -43,10 +43,10 @@ std::string outErrorText(MMRESULT r) {
 
 const char* const kInUseHelp =
     " is in use by another program. If TotalMix FX uses it, open Options > Settings > MIDI in TotalMix FX and "
-    "untick In Use for that remote, then choose the port again in TotalMix > Control Surface.";
+    "untick In Use for that remote, then choose the port again in TotalMix > Control Surfaces.";
 const char* const kMissingHelp =
     " was not found. Check that the surface is connected and switched on, then choose its port in "
-    "TotalMix > Control Surface.";
+    "TotalMix > Control Surfaces.";
 
 }  // namespace
 
@@ -120,7 +120,7 @@ bool MidiPort::open(const std::string& input, const std::string& output, std::st
         return -1;
     };
     if (input.empty()) {
-        error = "No MIDI input is chosen for the control surface. Choose one in TotalMix > Control Surface.";
+        error = "No MIDI input is chosen for the control surface. Choose one in TotalMix > Control Surfaces.";
         return false;
     }
     const int inId = find(inputs(), input);
