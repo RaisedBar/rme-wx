@@ -34,6 +34,19 @@ Check on the UFX+, because the tests only show what the fake does:
 - Whether TotalMix FX sends the Select states when the bank changes.
 - Whether a selection on one row is separate from the others (Unselect All on Row clears only the row shown).
 
+## Next: set the selected faders to the focused fader's level (asked for on 10 December 2026, not started)
+
+A selection moves its faders relatively: moving one keeps the gaps between them. The user wants a command that gives every selected channel the same level as the fader with the focus. They have asked RME technical support whether TotalMix FX has a better way. If RME names one, use that instead. No OSC address does this as far as we know. Planned design:
+
+- Edit menu item, for example "Set Selected Faders to This Level". Pick a free Ctrl+Shift letter (A, B, D, U, I, P, O, S, L, V and W are taken). Add it to the keyboard list in `MainFrame.cpp` (near "Ctrl+Shift+A  select every channel") and to `HelpTexts.cpp`. Only on the Mixer tab, with the focus in a channel strip: `MixerPanel` finds the strip from the focus (as `stripNameAt` / `openFocusedSettings` do) and gives its number (1-based) in the bank shown.
+- `CommandSequencer::startMatchSelected(int sourceStrip, int userPage, ...)`: `startScan`, `recordOriginal`, then read the source's `/1/volume<n>` and its name from the page 1 refresh. Walk the whole row bank by bank, reusing `selFirstBank` / `selBank` with a mode flag (`selectBank` and `finishSelection` branch on it). Send the source's raw fader value (0 to 1), not a dB value, so the levels match exactly.
+- In each bank, for each strip reported as selected (`/1/select/1/<k>` at 0.5 or more), other than the source: unselect it, set `/1/volume<k>`, then select it again. A change to a strip that is still selected would move the whole group (if TotalMix FX does that for OSC changes), so the strip is taken out of the group first. Skip strips with no reported Select state and count them. If no strip reported a state, change nothing and say so.
+- Result, for example: "Set 4 selected channels on the Inputs row to -6.0 dB, the level of AN 3" (`scale::formatDb(scale::faderToDb(v))`). Put the row, bank and page back as the selection commands do.
+- On the Inputs row the page 1 faders are the inputs' levels in the submix shown. Say that in the help text.
+- It changes several levels at once, so it may need a confirmation first. TotalMix FX's Undo may not cover it.
+- Tests: the fake TotalMix FX in `tests/Tests.cpp` must handle `/1/volume<n>` (Inputs: `mix[{submix, strip}]`; other rows: `volume[bus][strip]`). `sendFaders` must send all rows. To check the unselect step, model the quick group: a volume change on a selected strip moves the other selected strips on the row by the same amount.
+- Check on the UFX+: whether a page 1 volume change sent over OSC moves the other selected faders, and whether unselecting a strip and selecting it again keeps the group.
+
 ## Fader groups (answered 7 December 2026)
 
 - OSC cannot define groups. RME's table has only the on/off switches for Mute, Solo and Fader groups 1 to 4 (page 3, on the FX and Snapshots tab). Defining a group needs the Groups area's Edit button, which has no OSC address.
