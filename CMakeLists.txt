@@ -48,6 +48,7 @@ add_library(TotalMixCore STATIC
     src/core/CommandSequencer.cpp src/core/CommandSequencer.h
     src/core/Workspace.cpp        src/core/Workspace.h
     src/core/FeedbackCheck.cpp    src/core/FeedbackCheck.h
+    src/core/Mackie.cpp           src/core/Mackie.h
 )
 target_include_directories(TotalMixCore PUBLIC src/core)
 target_compile_options(TotalMixCore PRIVATE ${TM_WARNINGS})
@@ -81,16 +82,18 @@ set(APP_SOURCES
     src/app/VoiceSettingsDialog.cpp src/app/VoiceSettingsDialog.h
     src/app/RenameChannelDialog.cpp src/app/RenameChannelDialog.h
     src/app/FeedbackPairsDialog.cpp src/app/FeedbackPairsDialog.h
+    src/app/SurfaceSettingsDialog.cpp src/app/SurfaceSettingsDialog.h
+    src/app/MidiPort.h
     src/app/VoiceInput.h
     src/app/Accessibility.h
 )
 if(WIN32)
     list(APPEND APP_SOURCES src/app/Accessibility_msw.cpp src/app/Announce_msw.cpp src/app/VoiceInput_msw.cpp
-         src/app/TotalMixAccess.rc)
+         src/app/MidiPort_msw.cpp src/app/TotalMixAccess.rc)
 elseif(APPLE)
-    list(APPEND APP_SOURCES src/app/Accessibility_mac.mm src/app/VoiceInput_generic.cpp)
+    list(APPEND APP_SOURCES src/app/Accessibility_mac.mm src/app/VoiceInput_generic.cpp src/app/MidiPort_generic.cpp)
 else()
-    list(APPEND APP_SOURCES src/app/Accessibility_generic.cpp src/app/VoiceInput_generic.cpp)
+    list(APPEND APP_SOURCES src/app/Accessibility_generic.cpp src/app/VoiceInput_generic.cpp src/app/MidiPort_generic.cpp)
 endif()
 
 add_executable(TotalMixAccess WIN32 MACOSX_BUNDLE ${APP_SOURCES})

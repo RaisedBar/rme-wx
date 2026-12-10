@@ -91,6 +91,8 @@
     <ClCompile Include="VoiceSettingsDialog.cpp" />
     <ClCompile Include="RenameChannelDialog.cpp" />
     <ClCompile Include="FeedbackPairsDialog.cpp" />
+    <ClCompile Include="SurfaceSettingsDialog.cpp" />
+    <ClCompile Include="MidiPort_msw.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="App.h" />
@@ -110,6 +112,8 @@
     <ClInclude Include="VoiceSettingsDialog.h" />
     <ClInclude Include="RenameChannelDialog.h" />
     <ClInclude Include="FeedbackPairsDialog.h" />
+    <ClInclude Include="SurfaceSettingsDialog.h" />
+    <ClInclude Include="MidiPort.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="TotalMixAccess.rc" />

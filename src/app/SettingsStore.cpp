@@ -118,6 +118,11 @@ bool SettingsStore::load(Settings& out, wxString& error) {
             s.voiceMinConfidence = v;
         s.voiceDevice = voice->GetAttribute("device").Trim().Trim(false);
     }
+    if (wxXmlNode* surface = findChild(root, "Surface")) {
+        attrBool(surface, "enabled", s.surfaceEnabled);
+        s.surfaceInput = surface->GetAttribute("input").Trim().Trim(false);
+        s.surfaceOutput = surface->GetAttribute("output").Trim().Trim(false);
+    }
     if (wxXmlNode* noise = findChild(root, "NoiseCheck")) {
         attrLong(noise, "thresholdDb", -140, 0, s.noiseThresholdDb);
         attrLong(noise, "listenSeconds", 1, 10, s.noiseListenSeconds);
@@ -195,6 +200,11 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     voice->AddAttribute("wakeWord", in.wakeWord);
     voice->AddAttribute("minConfidence", wxString::FromCDouble(in.voiceMinConfidence));
     voice->AddAttribute("device", in.voiceDevice);
+    addComment(root, " Control surface: a Mackie Control surface on these MIDI ports (TotalMix > Control Surface). ");
+    wxXmlNode* surface = addElement(root, "Surface");
+    surface->AddAttribute("enabled", in.surfaceEnabled ? "1" : "0");
+    surface->AddAttribute("input", in.surfaceInput);
+    surface->AddAttribute("output", in.surfaceOutput);
     addComment(root, " Mixer > Check for Noise: report channels louder than thresholdDb (-140 to 0), listening to each "
                      "bank for listenSeconds (1 to 10). ");
     wxXmlNode* noise = addElement(root, "NoiseCheck");

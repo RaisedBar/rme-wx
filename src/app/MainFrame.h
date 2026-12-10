@@ -17,6 +17,8 @@
 #include "ChangeAnnouncer.h"
 #include "CommandSequencer.h"
 #include "Link.h"
+#include "Mackie.h"
+#include "MidiPort.h"
 #include "SettingsStore.h"
 #include "UdpSocket.h"
 #include "VoiceInput.h"
@@ -78,6 +80,15 @@ private:
     std::optional<rme::voice::ChannelTarget> resolveChannel(const rme::voice::ChannelRef& ch, wxString& error) const;
     void updateVoiceStatus();
 
+    // Control surface (TotalMix > Control Surface): a Mackie Control surface whose faders follow the
+    // Mixer tab's bank.
+    void openSurface(bool retrying);
+    void showSurfaceSettings();
+    void showSurfaceHelp();
+    bool surfaceBeginChange();
+    void surfaceNavigate(rme::mackie::Nav where);
+    void surfaceRun(const rme::voice::Command& c);
+
     AppContext ctx_;
     Settings settings_;
     rme::UdpSocket sock_;
@@ -91,6 +102,12 @@ private:
     wxMenuItem* voiceItem_ = nullptr;
     int64_t voiceQuietUntil_ = 0;  // no change announcements while a voice command runs
     int voiceNamesTick_ = 0;
+
+    MidiPort midi_;
+    std::unique_ptr<rme::mackie::Surface> surface_;
+    int64_t surfaceRetryAt_ = 0;     // try the ports again (the surface may be plugged in later)
+    int64_t surfaceRefusedAt_ = 0;   // last time a surface change was refused (said at most every few seconds)
+    std::string surfaceError_;       // the last problem said, so that retries do not repeat it
 
     wxSplitterWindow* splitter_ = nullptr;
     wxNotebook* book_ = nullptr;

@@ -12,6 +12,7 @@
 #include "CommandSequencer.h"
 #include "FeedbackCheck.h"
 #include "Link.h"
+#include "Mackie.h"
 #include "Osc.h"
 #include "Params.h"
 #include "PortCheck.h"
@@ -1162,6 +1163,208 @@ static void testWorkspace() {
     CHECK(names[29].empty());
 }
 
+static void testMackie() {
+    using namespace rme::mackie;
+    // ---- Protocol ----
+    auto ev = parse(Bytes{0x90, 0x03, 0x7F});
+    CHECK(ev && ev->type == Event::Type::Button && ev->index == 3 && ev->down);
+    ev = parse(Bytes{0x90, 0x03, 0x00});
+    CHECK(ev && ev->type == Event::Type::Button && !ev->down);
+    ev = parse(Bytes{0x80, 0x34, 0x40});
+    CHECK(ev && ev->type == Event::Type::Button && ev->index == 0x34 && !ev->down);
+    ev = parse(Bytes{0x90, 0x6A, 0x7F});
+    CHECK(ev && ev->type == Event::Type::Touch && ev->index == 2 && ev->down);
+    ev = parse(Bytes{0x90, 0x70, 0x7F});
+    CHECK(ev && ev->type == Event::Type::Touch && ev->index == kMasterFader);
+    ev = parse(Bytes{0xB0, 0x13, 0x41});
+    CHECK(ev && ev->type == Event::Type::VPot && ev->index == 3 && ev->value == -1);
+    ev = parse(Bytes{0xB0, 0x10, 0x05});
+    CHECK(ev && ev->type == Event::Type::VPot && ev->index == 0 && ev->value == 5);
+    ev = parse(Bytes{0xB0, 0x3C, 0x01});
+    CHECK(ev && ev->type == Event::Type::Jog && ev->value == 1);
+    ev = parse(Bytes{0xE2, 0x7F, 0x7F});
+    CHECK(ev && ev->type == Event::Type::Fader && ev->index == 2 && ev->value == kFaderMax);
+    ev = parse(Bytes{0xE8, 0x00, 0x40});
+    CHECK(ev && ev->type == Event::Type::Fader && ev->index == kMasterFader && ev->value == 8192);
+    CHECK(!parse(Bytes{0xE9, 0x00, 0x40}));  // no fader on channel 10
+    CHECK(!parse(Bytes{0xB0, 0x07, 0x40}));  // not a Mackie control change
+    CHECK(!parse(Bytes{0xF8}));
+    CHECK((faderMessage(2, 1.0) == Bytes{0xE2, 0x7F, 0x7F}));
+    CHECK((faderMessage(kMasterFader, 0.0) == Bytes{0xE8, 0x00, 0x00}));
+    CHECK((ledMessage(0x10, true) == Bytes{0x90, 0x10, 0x7F}));
+    CHECK((ringMessage(1, 0.5) == Bytes{0xB0, 0x31, 6}));
+    CHECK((ringMessage(1, 0.0) == Bytes{0xB0, 0x31, 1}));
+    CHECK(lcdCell("Phones 1/2") == "Phones ");
+    CHECK(lcdCell("AN 1") == "AN 1   ");
+    CHECK(lcdCell("Caf\xc3\xa9") == "Caf?   ");
+    CHECK((lcdMessage(56, "ab") == Bytes{0xF0, 0x00, 0x00, 0x66, 0x14, 0x12, 56, 'a', 'b', 0xF7}));
+    CHECK(buttonName(0x34) == "Name/Value");
+    CHECK(buttonName(0x38) == "F3");
+    CHECK(buttonName(0x11) == "Mute 2");
+    CHECK(buttonName(0x7F).empty());
+
+    // ---- Surface ----
+    std::vector<OscMessage> osc;
+    std::vector<Bytes> midi;
+    std::vector<std::string> said;
+    std::vector<std::pair<std::string, std::string>> changes;
+    std::vector<Nav> navs;
+    std::vector<voice::Command> runs;
+    bool allow = true;
+    SurfaceHost host;
+    host.beginChange = [&]() { return allow; };
+    host.sendOsc = [&](const OscMessage& m) { osc.push_back(m); };
+    host.sendMidi = [&](const Bytes& b) { midi.push_back(b); };
+    host.say = [&](const std::string& t) { said.push_back(t); };
+    host.sayChange = [&](const std::string& k, const std::string& t) { changes.emplace_back(k, t); };
+    host.navigate = [&](Nav n) { navs.push_back(n); };
+    host.run = [&](const voice::Command& c) { runs.push_back(c); };
+    Surface s(host);
+    s.setSubmixes({{0, "AN 1/2"}, {2, "Phones 1/2"}, {4, "ADAT 1/2"}});
+    auto text = [](const std::string& a, const std::string& t) {
+        OscMessage m(a);
+        m.args.push_back(OscArg::makeString(t));
+        return m;
+    };
+    s.onOsc(OscMessage::withFloat("/1/busInput", 1.0f));
+    s.onOsc(text("/1/trackname1", "AN 1"));
+    s.onOsc(text("/1/trackname2", "AN 2 "));
+    s.onOsc(OscMessage::withFloat("/1/volume1", 0.5f));
+    s.onOsc(OscMessage::withFloat("/1/mute/1/2", 1.0f));
+    s.onOsc(text("/1/labelSubmix", "Phones 1/2"));
+    s.onOsc(OscMessage::withFloat("/2/volume1", 1.0f));  // page 2 is not the surface's
+    CHECK(s.row() == 0);
+    CHECK(s.submix() == "Phones 1/2");
+    CHECK(s.position() == "Submix Phones 1/2, Inputs row, channels AN 1 to AN 2");
+    int64_t t = 1000;
+    s.tick(t);
+    auto sent = [&](const Bytes& b) { return std::find(midi.begin(), midi.end(), b) != midi.end(); };
+    CHECK(sent(faderMessage(0, 0.5)));
+    CHECK(sent(ledMessage(note::kMute + 1, true)));
+    CHECK(sent(ledMessage(note::kViewInputs, true)));
+    bool lcdNames = false;
+    for (const auto& b : midi)
+        if (b.size() > 7 && b[6] == 0 && std::string(b.begin() + 7, b.begin() + 21) == "AN 1   AN 2   ") lcdNames = true;
+    CHECK(lcdNames);
+
+    // Touch says the channel and its level; the fader's moves go to TotalMix FX once per tick.
+    s.onMidi(Bytes{0x90, 0x68, 0x7F}, t);
+    CHECK(!said.empty() && said.back() == "AN 1, " + scale::formatDb(scale::faderToDb(0.5)));
+    midi.clear();
+    s.onMidi(Bytes{0xE0, 0x00, 0x20}, t);  // 4096
+    s.onMidi(Bytes{0xE0, 0x7F, 0x7F}, t);
+    s.tick(t += 20);
+    CHECK(osc.size() == 1 && osc.back().address == "/1/volume1" && near(osc.back().number(), 1.0));
+    s.onOsc(OscMessage::withFloat("/1/volume1", 0.9f));  // TotalMix FX's answer while it is touched
+    s.tick(t += 1000);
+    CHECK(!sent(faderMessage(0, 0.9)));  // the motor leaves the hand alone
+    s.onMidi(Bytes{0x90, 0x68, 0x00}, t);
+    s.tick(t += 100);
+    CHECK(!sent(faderMessage(0, 0.9)));  // not straight after letting go either
+    s.tick(t += 500);
+    CHECK(sent(faderMessage(0, 0.9)));
+
+    // V-Pot, its push, mute and solo.
+    osc.clear();
+    s.onMidi(Bytes{0xB0, 0x11, 0x03}, t);
+    s.onMidi(Bytes{0xB0, 0x11, 0x02}, t);
+    s.tick(t += 20);
+    CHECK(osc.size() == 1 && osc[0].address == "/1/pan2" && near(osc[0].number(), 0.55));
+    s.onMidi(Bytes{0x90, 0x21, 0x7F}, t);
+    s.onMidi(Bytes{0x90, 0x11, 0x7F}, t);  // Mute 2: on, so it is turned off
+    s.onMidi(Bytes{0x90, 0x08, 0x7F}, t);  // Solo 1
+    s.tick(t += 20);
+    CHECK(osc.size() == 4);
+    if (osc.size() == 4) {
+        CHECK(osc[1].address == "/1/mute/1/2" && osc[1].number() == 0.0f);
+        CHECK(osc[2].address == "/1/solo/1/1" && osc[2].number() == 1.0f);
+        CHECK(osc[3].address == "/1/pan2" && near(osc[3].number(), 0.5));
+    }
+
+    // TotalMix FX's answers to changes from the surface are said; other changes are left to the app.
+    CHECK(!changes.empty() && changes.back().first == "/1/volume1");  // the answer to the fader move
+    changes.clear();
+    s.onOsc(OscMessage::withFloat("/1/mute/1/2", 0.0f));
+    s.onOsc(OscMessage::withFloat("/1/mute/1/3", 1.0f));
+    CHECK(changes.size() == 1 && changes[0].first == "/1/mute/1/2" && changes[0].second == "AN 2 Mute off");
+    s.onOsc(OscMessage::withFloat("/1/pan2", 0.5f));
+    CHECK(changes.size() == 2 && changes[1].second == "AN 2 Pan " + scale::formatPan(0.5));
+    s.tick(t += 2000);
+    s.onOsc(OscMessage::withFloat("/1/mute/1/2", 1.0f));  // too late to be an answer
+    CHECK(changes.size() == 2);
+
+    // Jog wheel: the next submix; past the last one it says so.
+    osc.clear();
+    said.clear();
+    s.onMidi(Bytes{0xB0, 0x3C, 0x01}, t);
+    s.tick(t += 20);
+    CHECK(osc.size() == 1 && osc[0].address == "/setSubmix" && osc[0].number() == 4.0f);
+    s.onMidi(Bytes{0xB0, 0x3C, 0x01}, t);  // before TotalMix FX has answered
+    s.tick(t += 20);
+    CHECK(osc.size() == 1);
+    CHECK(!said.empty() && said.back() == "Submix ADAT 1/2, last");
+    s.onOsc(text("/1/labelSubmix", "ADAT 1/2"));
+    s.onMidi(Bytes{0xB0, 0x3C, 0x42}, t);  // two steps back
+    s.tick(t += 20);
+    CHECK(osc.size() == 2 && osc[1].number() == 0.0f);
+
+    // Rec chooses the submix on the Outputs row only.
+    said.clear();
+    s.onMidi(Bytes{0x90, 0x00, 0x7F}, t);
+    CHECK(!said.empty() && said.back().find("Outputs row") != std::string::npos);
+    s.onOsc(OscMessage::withFloat("/1/busOutput", 1.0f));
+    s.onOsc(text("/1/trackname1", "Phones 1/2"));
+    s.onOsc(text("/1/labelSubmix", "AN 1/2"));
+    osc.clear();
+    s.tick(t += 2000);
+    CHECK(sent(ledMessage(note::kViewOutputs, true)));
+    s.onMidi(Bytes{0x90, 0x00, 0x7F}, t);
+    CHECK(osc.size() == 1 && osc[0].address == "/setSubmix" && osc[0].number() == 2.0f);
+    s.onMidi(Bytes{0x90, 0x01, 0x7F}, t);  // AN 2 is not a submix
+    CHECK(!said.empty() && said.back() == "AN 2 is not a submix");
+    s.onOsc(text("/1/labelSubmix", "Phones 1/2"));
+    midi.clear();
+    s.tick(t += 20);
+    CHECK(sent(ledMessage(note::kRec, true)));
+    osc.clear();
+    s.onMidi(Bytes{0x90, 0x08, 0x7F}, t);  // Solo on the Outputs row is cue
+    CHECK(osc.size() == 1 && osc[0].address == "/1/cue/1/1");
+
+    // Navigation, position, snapshots and unused buttons.
+    s.onMidi(Bytes{0x90, note::kCursorDown, 0x7F}, t);
+    s.onMidi(Bytes{0x90, note::kCursorDown, 0x00}, t);  // releases do nothing
+    s.onMidi(Bytes{0x90, note::kBankRight, 0x7F}, t);
+    s.onMidi(Bytes{0x90, note::kViewInputs, 0x7F}, t);
+    CHECK((navs == std::vector<Nav>{Nav::RowNext, Nav::BankNext, Nav::RowInputs}));
+    s.onMidi(Bytes{0x90, note::kNameValue, 0x7F}, t);
+    CHECK(said.back() == "Submix Phones 1/2, Outputs row, channels Phones 1/2 to AN 2");
+    s.onMidi(Bytes{0x90, 0x38, 0x7F}, t);
+    CHECK(runs.size() == 1 && runs[0].action == voice::Action::Snapshot && runs[0].snapshot == 3);
+    s.onMidi(Bytes{0x90, 0x50, 0x7F}, t);
+    CHECK(said.back() == "Save, not used");
+    osc.clear();
+    s.onMidi(Bytes{0x90, note::kStop, 0x7F}, t);
+    CHECK(osc.size() == 1 && osc[0].address == "/1/mainDim" && osc[0].number() == 1.0f);
+
+    // Refused changes are not sent; strips past the bank size do nothing.
+    allow = false;
+    osc.clear();
+    s.onMidi(Bytes{0xE1, 0x00, 0x40}, t);
+    s.onMidi(Bytes{0x90, 0x10, 0x7F}, t);
+    s.tick(t += 20);
+    CHECK(osc.empty());
+    allow = true;
+    s.setBankSize(4);
+    s.onMidi(Bytes{0xE5, 0x00, 0x40}, t);
+    s.tick(t += 20);
+    CHECK(osc.empty());
+    s.onMidi(Bytes{0x90, 0x6D, 0x7F}, t);
+    CHECK(said.back() == "No channel: the bank has 4 strips");
+    s.onMidi(Bytes{0x90, 0x70, 0x7F}, t);
+    CHECK(said.back() == "Main out");
+    CHECK(s.stripName(2) == "Channel 3");
+}
+
 int main() {
     testPortCheck();
     testOscRoundTrip();
@@ -1173,6 +1376,7 @@ int main() {
     testSequencer();
     testFeedback();
     testWorkspace();
+    testMackie();
     testRenameLearned();
     testUdpLoopback();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

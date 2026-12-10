@@ -46,10 +46,10 @@ presets turn vcpkg manifest mode off.
 
 | Project | Contents |
 |---|---|
-| `src/core` (static lib, no GUI) | `Osc` (OSC 1.0 messages and bundles), `UdpSocket` (non-blocking UDP, polled), `Scale` (RME fader and frequency curves, value text), `Params` (the RME OSC table), `Link` (is TotalMix sending / answering?), `PortCheck` (which program holds a UDP port), `VoiceCommand` (voice command language and parser), `CommandSequencer` (runs a voice command across TotalMix's pages) |
+| `src/core` (static lib, no GUI) | `Osc` (OSC 1.0 messages and bundles), `UdpSocket` (non-blocking UDP, polled), `Scale` (RME fader and frequency curves, value text), `Params` (the RME OSC table), `Link` (is TotalMix sending / answering?), `PortCheck` (which program holds a UDP port), `VoiceCommand` (voice command language and parser), `CommandSequencer` (runs a voice command across TotalMix's pages), `Mackie` (the Mackie Control protocol and what the surface's controls do) |
 | `src/app` | Main frame, `MixerPanel` (page 1), `PagePanel` (pages 2 to 4, and the Control Room and Global tabs, built from the table), `BusSelector`, `ParamControls`, settings, accessibility layer |
 | `tests` | Core tests: OSC encoding, bundles, malformed packets, scales, table, UDP loopback |
-| `tools` | `a11y-audit.ps1`: checks that every control in the running app has an MSAA and UIA name |
+| `tools` | `a11y-audit.ps1`: checks that every control in the running app has an MSAA and UIA name. `surface-test.py`: end-to-end test of the control surface with a fake TotalMix FX and a fake surface |
 
 ## Setting up TotalMix FX
 
@@ -311,6 +311,69 @@ Help > Voice Commands lists the commands.
   It then recognises that file instead of a microphone and only logs what it would do. Also set
   `TOTALMIX_VOICE_TEST_RUN=1` to really send the commands.
 - macOS: not available yet.
+
+## Control surface (Windows)
+
+A Mackie Control surface (a Mackie Control Universal, a Behringer X-Touch, or another surface in Mackie
+Control mode) can drive the mixer, with speech telling you where you are.
+
+The surface connects to TotalMix Access, not to TotalMix FX. TotalMix FX keeps its own position for
+its Mackie Control remote and never says where it is, so the app could not tell which channel a fader
+belongs to. Here the surface's faders are the strips of the Mixer tab's bank, and TotalMix Access sends
+every move to TotalMix FX over OSC.
+
+To set it up:
+
+1. In TotalMix FX, open **Options > Settings > MIDI** and untick **In Use** for any remote that uses the
+   surface's ports. A MIDI port can only be open in one program at a time.
+2. Put the surface in Mackie Control mode.
+3. In TotalMix Access, open **TotalMix > Control Surface** (Ctrl+Shift+M). Tick **Use a Mackie Control
+   surface** and choose its MIDI input and output. The output moves the motor faders, lights the
+   buttons and shows the channel names on the display. The surface still works without one.
+
+If a port is missing or in use, the app says so once and tries again every 5 seconds, so a surface
+that is switched on later is found. Help > Control Surface lists every button.
+
+Hearing where you are:
+
+- Touch a fader: its channel and level ("AN 3, -6.0 dB"). The master fader says "Main out".
+- Name/Value: the submix, the row and the channels of the bank ("Submix Phones 1/2, Inputs row, channels
+  AN 1 to AN 8").
+- Changes of submix, row and bank are spoken, and so is each change you make once TotalMix FX has
+  taken it ("AN 3 Volume -10.0 dB", "PB 2 Mute on"). This includes changes made just after a bank or
+  row change, when the app does not announce TotalMix FX's own page refresh.
+- A button that does nothing says its name ("Save, not used").
+
+What the controls do (after RME's own Mackie Control mapping, where it has one):
+
+- Faders 1 to 8: volume. On the Inputs and Playbacks rows, how much goes to the submix. Master fader:
+  Main Out volume.
+- V-Pots: pan. Press a V-Pot to centre it.
+- Mute and Select: mute and select. Solo: solo, or cue on the Outputs row.
+- Jog wheel: previous or next submix, on any row.
+- Rec 1 to 8 on the Outputs row: make that output the submix, as RME's mapping does.
+- Cursor Up and Down: previous or next row. Inputs, Audio Tracks and Outputs (global view): that row.
+  Their lights show the row.
+- Cursor Left and Right, Bank Left and Right: previous or next bank. Channel Left and Right, Rewind and
+  Fast Forward: move the bank by one channel.
+- F1 to F8: snapshots 1 to 8. Undo: TotalMix FX undo.
+- EQ: global mute. Plug-in: global solo. Stop: dim. Play: talkback. Pan: mono. Flip: speaker B.
+
+Using the surface while Channel Settings, FX and Snapshots or Room EQ is shown goes to the Mixer tab
+first: TotalMix FX shows one OSC page at a time, and the surface works on the mixer page. While the app
+is busy in TotalMix FX (learning submix names, a voice command, a noise or feedback check), the surface
+changes nothing and says why at most every 3 seconds.
+
+Fader moves are sent at most once every 20 ms. A motor fader is not moved while it is touched, or for
+0.4 seconds after it was last moved or let go, so it does not fight your hand on surfaces without
+touch sensing.
+
+Testing: `tools\surface-test.py` runs the app against a fake TotalMix FX and a fake surface on loopMIDI
+ports, and checks what it sends and says. It sets `TOTALMIX_SPEECH_LOG`, which makes the app append
+every announcement to that file. The core tests cover the protocol and the mapping. vSurface (a separate project),
+a virtual Mackie Control with accessible controls, can stand in for the hardware on loopMIDI ports.
+
+Not tested yet with a real Mackie Control Universal or X-Touch, or with TotalMix FX itself.
 
 ## Limitations / testing status
 

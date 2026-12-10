@@ -37,6 +37,12 @@ struct Settings {
     // A specific microphone by name; empty = any headset.
     wxString voiceDevice;
 
+    // Control surface (TotalMix > Control Surface, Windows): a Mackie Control surface on these MIDI
+    // ports (names as Windows lists them). Its output may be empty (no faders, lights or display).
+    bool surfaceEnabled = false;
+    wxString surfaceInput;
+    wxString surfaceOutput;
+
     // Mixer > Check for Noise: channels louder than this (dB) are reported, after listening
     // to each bank for this many seconds.
     int noiseThresholdDb = -80;
