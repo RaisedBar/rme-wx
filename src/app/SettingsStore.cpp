@@ -17,12 +17,13 @@
 //   <Osc host="127.0.0.1" sendPort="7001" receivePort="9001"/>
 //   <Mixer bankSize="8"/>                         <!-- 1 to 8 -->
 //   <Log incoming="1" levels="0"/>
-//   <Announcements debounceSeconds="0.5"/>       <!-- 0 to 5 seconds -->
+//   <Announcements debounceSeconds="0.5" background="1"/>  <!-- 0 to 5 seconds; speak in the background -->
 //   <Voice enabled="0" wakeWord="TotalMix" minConfidence="0.5" device=""/>
 //   <Surfaces>                                   <!-- TotalMix > Control Surfaces -->
 //     <Surface name="Desk" enabled="1" model="MackieControl" input="..." output="..." padInput=""/>...
 //   </Surfaces>                                  <!-- (earlier versions: one <Surface> here) -->
 //   <NoiseCheck thresholdDb="-80" listenSeconds="2"/>
+//   <ClipCheck listenSeconds="5" warnings="1" distortionStepSeconds="15"/>
 //   <Rename quickWorkspace="1"/>                 <!-- 1 to 30 -->
 //   <Layout>                                     <!-- written by the app after a submix scan -->
 //     <Row row="0" last="AN 8"><Strip name="AN 1"/>...</Row>   <!-- 0 Inputs, 1 Playbacks, 2 Outputs -->
@@ -109,6 +110,7 @@ bool SettingsStore::load(Settings& out, wxString& error) {
         attrBool(log, "levels", s.logLevels);
     }
     double v = 0;
+    if (wxXmlNode* a = findChild(root, "Announcements")) attrBool(a, "background", s.backgroundSpeech);
     if (wxXmlNode* a = findChild(root, "Announcements"))
         if (a->GetAttribute("debounceSeconds").Trim().Trim(false).ToCDouble(&v) && v >= 0 &&
             v <= Settings::kMaxDebounceSeconds && !Settings::oldDefaultDebounce(v))
@@ -146,6 +148,11 @@ bool SettingsStore::load(Settings& out, wxString& error) {
     if (wxXmlNode* noise = findChild(root, "NoiseCheck")) {
         attrLong(noise, "thresholdDb", -140, 0, s.noiseThresholdDb);
         attrLong(noise, "listenSeconds", 1, 10, s.noiseListenSeconds);
+    }
+    if (wxXmlNode* clip = findChild(root, "ClipCheck")) {
+        attrLong(clip, "listenSeconds", 1, 30, s.clipListenSeconds);
+        attrBool(clip, "warnings", s.clipWarnings);
+        attrLong(clip, "distortionStepSeconds", 5, 60, s.distortionStepSeconds);
     }
     if (wxXmlNode* rename = findChild(root, "Rename")) attrLong(rename, "quickWorkspace", 1, 30, s.renameQuickWorkspace);
     if (wxXmlNode* lay = findChild(root, "Layout")) {
@@ -212,7 +219,9 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     log->AddAttribute("levels", in.logLevels ? "1" : "0");
     addComment(root, " Seconds to wait after the last change of a control from TotalMix FX, e.g. turning the volume "
                      "knob, before announcing it (0 to 5). ");
-    addElement(root, "Announcements")->AddAttribute("debounceSeconds", wxString::FromCDouble(in.announceDebounceSeconds));
+    wxXmlNode* announcements = addElement(root, "Announcements");
+    announcements->AddAttribute("debounceSeconds", wxString::FromCDouble(in.announceDebounceSeconds));
+    announcements->AddAttribute("background", in.backgroundSpeech ? "1" : "0");
     addComment(root, " Voice control: wake word, minimum recognition confidence (0 to 1), microphone name (empty = "
                      "any headset). ");
     wxXmlNode* voice = addElement(root, "Voice");
@@ -237,6 +246,13 @@ bool SettingsStore::save(const Settings& in, wxString& error) {
     wxXmlNode* noise = addElement(root, "NoiseCheck");
     noise->AddAttribute("thresholdDb", wxString::Format("%d", in.noiseThresholdDb));
     noise->AddAttribute("listenSeconds", wxString::Format("%d", in.noiseListenSeconds));
+    addComment(root, " Mixer > Check for Clipping listens to each bank for listenSeconds (1 to 30); warnings=\"1\": say "
+                     "when a channel shown clips (Mixer > Warn About Clipping); Mixer > Find Distortion: seconds per "
+                     "step (5 to 60). ");
+    wxXmlNode* clip = addElement(root, "ClipCheck");
+    clip->AddAttribute("listenSeconds", wxString::Format("%d", in.clipListenSeconds));
+    clip->AddAttribute("warnings", in.clipWarnings ? "1" : "0");
+    clip->AddAttribute("distortionStepSeconds", wxString::Format("%d", in.distortionStepSeconds));
     addComment(root, " Mixer > Rename Channel: the TotalMix FX Quick Workspace (1 to 30) that holds the current mix. ");
     addElement(root, "Rename")->AddAttribute("quickWorkspace", wxString::Format("%d", in.renameQuickWorkspace));
     if (!in.layout.empty()) {

@@ -121,6 +121,7 @@ void CommandSequencer::restorePage(int tmPage) {
 void CommandSequencer::fail(const std::string& text) {
     failed_ = true;
     noiseListening_ = false;
+    distRunning_ = false;
     result_ = text;
     ops_.clear();
     inserted_.clear();
@@ -128,8 +129,18 @@ void CommandSequencer::fail(const std::string& text) {
     tmPage_ = userPage_;
 }
 
-void CommandSequencer::cancel() {
+void CommandSequencer::cancel(int userPageAfter) {
     if (!active_) return;
+    if (userPageAfter >= 1 && userPageAfter <= 4) userPage_ = userPageAfter;
+    if (distRunning_) {
+        // Never leave a return turned down: put the faders back, then finish.
+        if (distRestoring_) return;
+        ops_.clear();
+        inserted_.clear();
+        result_ = "Distortion test stopped. The faders are back as they were";
+        distRestore();
+        return;
+    }
     fail("Cancelled");
     active_ = false;
 }
@@ -926,6 +937,333 @@ void CommandSequencer::finishFeedbackScan() {
     restoreRowAndBank([this]() { restorePage(1); });
 }
 
+// ---- Bank walking --------------------------------------------------------------------------
+
+void CommandSequencer::toFirstBank(int presses, std::function<void()> then) {
+    const BankMark mark = bankMark();
+    sendFloat("/1/bank-", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, presses, mark, then]() {
+        if (bankChangedSince(mark) && presses + 1 < kMaxBankPresses)
+            toFirstBank(presses + 1, then);
+        else
+            then();
+    });
+}
+
+void CommandSequencer::eachBank(int index, std::function<void(int)> visit, std::function<void()> then) {
+    visit(index);
+    const BankMark mark = bankMark();
+    sendFloat("/1/bank+", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, index, visit, then, mark]() {
+        if (bankChangedSince(mark) && index + 1 < kMaxBankPresses)
+            eachBank(index + 1, visit, then);
+        else
+            then();
+    });
+}
+
+// ---- Clipping check ------------------------------------------------------------------------
+//
+// The noise scan's walk, keeping the meter numbers (TotalMix FX sends no display string for level
+// meters). Then each clipped output's submix is selected and the Inputs and Playbacks rows are read:
+// on page 1 their faders are the levels sent to the selected submix.
+
+bool CommandSequencer::startClipScan(int userPage, int64_t listenMs, int64_t /*nowMs*/, std::string& error) {
+    if (!startScan(userPage, error)) return false;
+    meterScan_ = MeterScan::Clip;
+    noiseListenMs_ = std::clamp<int64_t>(listenMs, 200, 60000);
+    noiseListening_ = false;
+    clipScanned_.clear();
+    clipSourcesScanned_.clear();
+    clipOutputs_.clear();
+    recordOriginal([this]() { noiseRow(0); });
+    return true;
+}
+
+void CommandSequencer::recordClip(int bus) {
+    // The last bank of a row can overlap the one before it: a strip already listed adds this reading.
+    const auto bank = currentBank();
+    for (size_t k = 0; k < bank.size(); ++k) {
+        if (bank[k].empty()) continue;
+        clip::Reading r;
+        r.bus = static_cast<Bus>(bus);
+        r.name = bank[k];
+        for (const char* side : {"Left", "Right"}) {
+            const std::string a = "/1/level" + std::to_string(k + 1) + side;
+            const auto p = clipPeaks_.find(a);
+            if (p == clipPeaks_.end()) continue;
+            r.heard = true;
+            r.peak = std::max(r.peak, p->second);
+            if (const auto c = clipCounts_.find(a); c != clipCounts_.end()) r.clips += c->second;
+        }
+        if (bus == 2)
+            if (const Rx* v = received("/1/volume" + std::to_string(k + 1)); v && v->hasNumber)
+                r.faderDb = scale::faderToDb(v->number);
+        const auto same = std::find_if(clipScanned_.begin(), clipScanned_.end(), [&](const clip::Reading& o) {
+            return o.bus == r.bus && o.name == r.name;
+        });
+        if (same == clipScanned_.end()) {
+            clipScanned_.push_back(r);
+        } else if (r.heard) {
+            same->heard = true;
+            same->peak = std::max(same->peak, r.peak);
+            same->clips += r.clips;
+        }
+    }
+}
+
+void CommandSequencer::readClipSources() {
+    for (const auto& r : clipScanned_) {
+        if (r.bus != Bus::Output || r.clips == 0) continue;
+        for (const Submix& s : submixes_)
+            if (feedback::sameName(s.name, r.name)) {
+                clipOutputs_.emplace_back(r.name, s);
+                clipSourcesScanned_[r.name];  // read, even if nothing turns out to be up in it
+                break;
+            }
+    }
+    clipSubmix(0);
+}
+
+void CommandSequencer::clipSubmix(size_t i) {
+    if (i >= clipOutputs_.size()) {
+        finishClipScan();
+        return;
+    }
+    // Selecting the submix shown gets no answer, so the reply is optional.
+    sendFloat(kSetSubmix, static_cast<float>(clipOutputs_[i].second.index));
+    expect("/1/labelSubmix", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, i]() { clipRow(i, 0); });
+}
+
+void CommandSequencer::clipRow(size_t i, int bus) {
+    if (bus > 1) {  // Inputs and Playbacks feed submixes
+        clipSubmix(i + 1);
+        return;
+    }
+    sendFloat(std::string("/1/") + kBusParams[bus], 1.0f);
+    wait(kStepMs);
+    refreshBank([this, i, bus](const std::vector<std::string>& names) {
+        if (names.empty()) {
+            clipRow(i, bus + 1);
+            return;
+        }
+        toFirstBank(0, [this, i, bus]() {
+            eachBank(0, [this, i, bus](int) { recordSources(i, bus); }, [this, i, bus]() { clipRow(i, bus + 1); });
+        });
+    });
+}
+
+void CommandSequencer::recordSources(size_t i, int bus) {
+    auto& list = clipSourcesScanned_[clipOutputs_[i].first];
+    const auto bank = currentBank();
+    for (size_t k = 0; k < bank.size(); ++k) {
+        if (bank[k].empty()) continue;
+        const Rx* v = received("/1/volume" + std::to_string(k + 1));
+        if (!v || !v->hasNumber) continue;
+        const double db = scale::faderToDb(v->number);
+        if (db <= scale::kFaderMinDb) continue;
+        const bool listed = std::any_of(list.begin(), list.end(), [&](const clip::Source& s) {
+            return s.bus == static_cast<Bus>(bus) && s.name == bank[k];
+        });
+        if (!listed) list.push_back({static_cast<Bus>(bus), bank[k], db});
+    }
+}
+
+void CommandSequencer::finishClipScan() {
+    clip_ = clipScanned_;
+    clipSources_ = clipSourcesScanned_;
+    ++clipVersion_;
+    result_ = "Clipping check finished, " + std::to_string(clip_.size()) + " channels checked";
+    if (!clipOutputs_.empty())
+        for (const Submix& s : submixes_)
+            if (s.name == originalSubmix_) {
+                sendFloat(kSetSubmix, static_cast<float>(s.index));
+                wait(kSettleMs);
+                break;
+            }
+    restoreRowAndBank([this]() { restorePage(1); });
+}
+
+// ---- Distortion test -----------------------------------------------------------------------
+//
+// Works in the submix shown, on the Inputs row's faders (page 1), moving with the bank buttons only.
+// Every return's fader is read before anything changes. Going back from the last bank is done via
+// the first bank, because the last bank can overlap the one before it.
+
+bool CommandSequencer::startDistortionTest(const std::vector<std::string>& returns, int64_t stepMs, int userPage,
+                                           int64_t /*nowMs*/, std::string& error) {
+    std::vector<std::string> unique;
+    for (const auto& r : returns)
+        if (!r.empty() && std::find(unique.begin(), unique.end(), r) == unique.end()) unique.push_back(r);
+    if (unique.empty()) {
+        error = "No effect returns to test. Add your effects in Mixer > Feedback Pairs.";
+        return false;
+    }
+    if (!startScan(userPage, error)) return false;
+    distReturns_ = unique;
+    distPlan_ = clip::distortionPlan(distReturns_);
+    distStepMs_ = std::clamp<int64_t>(stepMs, 1000, 120000);
+    dist_.clear();
+    for (const auto& r : distReturns_) dist_.push_back({r});
+    distSubmix_.clear();
+    distBank_ = distLastBank_ = 0;
+    distRunning_ = true;
+    distChanged_ = distRestoring_ = false;
+    recordOriginal([this]() {
+        distSubmix_ = originalSubmix_;
+        sendFloat("/1/busInput", 1.0f);
+        wait(kStepMs);
+        refreshBank([this](const std::vector<std::string>& names) {
+            if (names.empty()) {
+                restoreRowAndBank([this]() { fail("TotalMix FX sent no input names"); });
+                return;
+            }
+            toFirstBank(0, [this]() { distFind(0); });
+        });
+    });
+    return true;
+}
+
+void CommandSequencer::distFind(int index) {
+    // Record each return's bank, strip and fader, and walk on to the end of the row to know the last bank.
+    const auto bank = currentBank();
+    for (size_t k = 0; k < bank.size(); ++k)
+        for (DistStrip& d : dist_) {
+            if (d.bank >= 0 || bank[k].empty() || d.name != bank[k]) continue;
+            const Rx* v = received("/1/volume" + std::to_string(k + 1));
+            if (!v || !v->hasNumber) continue;
+            d.bank = index;
+            d.strip = static_cast<int>(k) + 1;
+            d.original = d.now = v->number;
+        }
+    const BankMark mark = bankMark();
+    sendFloat("/1/bank+", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, index, mark]() {
+        if (bankChangedSince(mark) && index + 1 < kMaxBankPresses) {
+            distFind(index + 1);
+            return;
+        }
+        distBank_ = distLastBank_ = index;
+        distReady();
+    });
+}
+
+void CommandSequencer::distReady() {
+    std::vector<std::string> missing;
+    for (const DistStrip& d : dist_)
+        if (d.bank < 0) missing.push_back(d.name);
+    if (!missing.empty()) {
+        std::string list;
+        for (size_t i = 0; i < missing.size(); ++i) list += (i ? ", " : "") + missing[i];
+        const std::string text = "Nothing was changed: could not find " + list + " on the Inputs row, or read " +
+                                 (missing.size() == 1 ? "its" : "their") +
+                                 " fader. Check the returns in Mixer > Feedback Pairs";
+        restoreRowAndBank([this, text]() { fail(text); });
+        return;
+    }
+    distStep(0);
+}
+
+void CommandSequencer::distStep(size_t k) {
+    if (k >= distPlan_.size()) {
+        ++distVersion_;
+        result_ = "Distortion test finished. The faders are back as they were";
+        notice_ = "Test finished. Putting the faders back";
+        distRestore();
+        return;
+    }
+    distApply(distPlan_[k].down, 0, [this, k]() {
+        // Queued after the fader changes, so the step is said once they are made.
+        run([this, k]() { notice_ = "Step " + std::to_string(k + 1); });
+        wait(distStepMs_);
+        run([this, k]() { distStep(k + 1); });
+    });
+}
+
+void CommandSequencer::distApply(const std::vector<std::string>& down, size_t i, std::function<void()> then) {
+    if (i >= dist_.size()) {
+        then();
+        return;
+    }
+    DistStrip& d = dist_[i];
+    const bool off = std::find(down.begin(), down.end(), d.name) != down.end();
+    const float target = off ? 0.0f : d.original;
+    // When putting things back, send every fader, even one thought unchanged: a cancel can drop a
+    // change that was queued but not yet sent.
+    if (target == d.now && !(distRestoring_ && distChanged_)) {
+        distApply(down, i + 1, then);
+        return;
+    }
+    distGoTo(d.bank, [this, down, i, then, target]() {
+        DistStrip& d = dist_[i];
+        const auto bank = currentBank();
+        int strip = 0;
+        if (d.strip >= 1 && d.strip <= static_cast<int>(bank.size()) && bank[d.strip - 1] == d.name)
+            strip = d.strip;
+        else
+            for (size_t k = 0; k < bank.size(); ++k)
+                if (bank[k] == d.name) strip = static_cast<int>(k) + 1;
+        if (strip == 0) {
+            if (distRestoring_)
+                notice_ = "Could not put back the " + d.name + " fader. Set it to " +
+                          scale::formatDb(scale::faderToDb(d.original)) + " in the " + distSubmix_ + " submix";
+        } else {
+            sendFloat("/1/volume" + std::to_string(strip), target);
+            wait(kStepMs);
+            d.now = target;
+            distChanged_ = true;
+        }
+        distApply(down, i + 1, then);
+    });
+}
+
+void CommandSequencer::distGoTo(int bank, std::function<void()> then) {
+    if (bank == distBank_) {
+        then();
+        return;
+    }
+    if (bank < distBank_ && distBank_ == distLastBank_) {
+        toFirstBank(0, [this, bank, then]() {
+            distBank_ = 0;
+            distGoTo(bank, then);
+        });
+        return;
+    }
+    const bool forward = bank > distBank_;
+    sendFloat(forward ? "/1/bank+" : "/1/bank-", 1.0f);
+    expect("/1/trackname1", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, bank, then, forward]() {
+        distBank_ += forward ? 1 : -1;
+        distGoTo(bank, then);
+    });
+}
+
+void CommandSequencer::distRestore() {
+    distRestoring_ = true;
+    // From a known place: a cancel can come between a bank button and the note of where it went.
+    toFirstBank(0, [this]() {
+        distBank_ = 0;
+        distApply({}, 0, [this]() {
+            restoreRowAndBank([this]() {
+                restorePage(1);
+                run([this]() {
+                    distRunning_ = false;
+                    distRestoring_ = false;
+                });
+            });
+        });
+    });
+}
+
 // ---- Noise scan ----------------------------------------------------------------------------
 //
 // Page 1 sends the level meters of the bank shown, so the scan shows each bank of each row in
@@ -934,6 +1272,7 @@ void CommandSequencer::finishFeedbackScan() {
 
 bool CommandSequencer::startNoiseScan(int userPage, int64_t listenMs, int64_t /*nowMs*/, std::string& error) {
     if (!startScan(userPage, error)) return false;
+    meterScan_ = MeterScan::Noise;
     noiseListenMs_ = std::clamp<int64_t>(listenMs, 200, 60000);
     noiseListening_ = false;
     noisePeaks_.clear();
@@ -943,6 +1282,10 @@ bool CommandSequencer::startNoiseScan(int userPage, int64_t listenMs, int64_t /*
 }
 
 void CommandSequencer::noiseRow(int bus) {
+    if (bus > 2 && meterScan_ == MeterScan::Clip) {
+        readClipSources();
+        return;
+    }
     if (bus > 2) {
         noise_ = noiseScanned_;
         ++noiseVersion_;
@@ -978,6 +1321,9 @@ void CommandSequencer::noiseBank(int bus, int presses) {
     // Listen to the bank shown, then move on to the next one until the row ends.
     run([this]() {
         noisePeaks_.clear();
+        clipPeaks_.clear();
+        clipCounts_.clear();
+        clipAtTop_.clear();
         noiseListening_ = true;
     });
     wait(noiseListenMs_);
@@ -998,6 +1344,10 @@ void CommandSequencer::noiseBank(int bus, int presses) {
 }
 
 void CommandSequencer::recordNoise(int bus) {
+    if (meterScan_ == MeterScan::Clip) {
+        recordClip(bus);
+        return;
+    }
     // The last bank of a row can overlap the one before it: a strip already listed keeps the
     // higher of its readings.
     const auto bank = currentBank();
@@ -1099,7 +1449,19 @@ void CommandSequencer::onReceive(const OscMessage& m) {
         r.number = m.number();
     }
     if (m.hasString()) r.text = m.text();
-    if (noiseListening_ && m.hasString() && m.address.rfind("/1/level", 0) == 0 && m.address.size() > 3 &&
+    if (noiseListening_ && meterScan_ == MeterScan::Clip && m.hasNumber() && m.address.rfind("/1/level", 0) == 0 &&
+        m.address.compare(m.address.size() - 3, 3, "Val") != 0) {
+        const float v = m.number();
+        float& peak = clipPeaks_[m.address];
+        peak = std::max(peak, v);
+        if (v >= clip::kTopOfMeter) {
+            if (clipAtTop_.insert(m.address).second) ++clipCounts_[m.address];  // each time it gets there
+        } else {
+            clipAtTop_.erase(m.address);
+        }
+    }
+    if (noiseListening_ && meterScan_ == MeterScan::Noise && m.hasString() && m.address.rfind("/1/level", 0) == 0 &&
+        m.address.size() > 3 &&
         m.address.compare(m.address.size() - 3, 3, "Val") == 0) {
         if (const auto db = parseLevelDb(m.text())) {
             const auto it = noisePeaks_.find(m.address);

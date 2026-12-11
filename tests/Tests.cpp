@@ -4,13 +4,17 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "ClipCheck.h"
 #include "CommandSequencer.h"
 #include "FeedbackCheck.h"
 #include "Link.h"
@@ -436,8 +440,11 @@ struct FakeTotalMix {
     bool crashed = false;  // a /setSubmix (seen on TotalMix FX) or /setBankStart value past the end
     // Level meter display strings per row and channel; a channel not listed sends no meter.
     std::map<int, std::string> meter[3];
+    // Level meters as numbers 0..1, as TotalMix FX really sends them; 1.0 is full scale.
+    std::map<int, float> level[3];
     // Inputs faders on page 1, per submix: (submix, input channel) -> fader position 0..1.
     std::map<std::pair<int, int>, float> mix;
+    std::map<std::pair<int, int>, float> pmix;  // the same for the Playbacks row
     std::vector<OscMessage> outbox;
     std::vector<std::string> log;
 
@@ -508,15 +515,22 @@ struct FakeTotalMix {
             say("/3/echoEnable", echo);
         }
     }
-    // Page 1's faders for the bank shown: on the Inputs row, each input's level in the submix.
+    // Page 1's faders for the bank shown: on the Inputs and Playbacks rows, each channel's level in
+    // the submix; on the Outputs row, the output's own fader.
     void sendFaders() {
-        if (bus != 0) return;
         const auto s = strips();
         for (int k = 0; k < 8; ++k) {
             const int i = stripPos() + k;
             if (i >= static_cast<int>(s.size())) break;
-            const auto it = mix.find({submix, s[i]});
-            say("/1/volume" + std::to_string(k + 1), it == mix.end() ? 0.0f : it->second);
+            float v = 0.0f;
+            if (bus == 2) {
+                v = s[i] < 16 ? volume[2][s[i]] : 0.0f;
+            } else {
+                const auto& m = bus == 0 ? mix : pmix;
+                const auto it = m.find({submix, s[i]});
+                if (it != m.end()) v = it->second;
+            }
+            say("/1/volume" + std::to_string(k + 1), v);
         }
     }
     // Page 1's level meters for the bank shown, as TotalMix FX sends them many times a second.
@@ -526,9 +540,13 @@ struct FakeTotalMix {
         for (int k = 0; k < 8; ++k) {
             const int i = stripPos() + k;
             if (i >= static_cast<int>(s.size())) break;
+            const std::string n = "/1/level" + std::to_string(k + 1);
+            if (const auto lv = level[bus].find(s[i]); lv != level[bus].end()) {
+                say(n + "Left", lv->second);
+                say(n + "Right", 0.0f);
+            }
             const auto it = meter[bus].find(s[i]);
             if (it == meter[bus].end()) continue;
-            const std::string n = "/1/level" + std::to_string(k + 1);
             sayText(n + "LeftVal", it->second);
             sayText(n + "RightVal", "-oo");
         }
@@ -569,6 +587,15 @@ struct FakeTotalMix {
                 submix = i;
                 if (page == 1 || page == 2) sayText("/" + std::to_string(page) + "/labelSubmix", submixNames[i]);
                 if (page == 1) sendFaders();
+            }
+        } else if (a.rfind("/1/volume", 0) == 0 && page == 1) {
+            const int k = std::atoi(a.c_str() + 9);
+            const auto s = strips();
+            const int i = stripPos() + k - 1;
+            if (k >= 1 && i < static_cast<int>(s.size())) {
+                if (bus == 0) mix[{submix, s[i]}] = v;
+                if (bus == 1) pmix[{submix, s[i]}] = v;
+                if (bus == 2 && s[i] < 16) volume[2][s[i]] = v;
             }
         } else if (a == "/setOffsetInBank") {
             offset = static_cast<int>(v);
@@ -1589,6 +1616,282 @@ static void testBeatStepPro() {
     CHECK(said.back().find("not in Mackie mode") != std::string::npos);
 }
 
+static void testClip() {
+    using namespace rme::voice;
+    using clip::Reading;
+    std::string err;
+
+    // Report and summary.
+    CHECK(clip::percent(0.694f) == "69%" && clip::percent(1.0f) == "100%" && clip::percent(-1.0f) == "0%");
+    std::vector<Reading> r(6);
+    r[0] = {Bus::Input, "Gemini (U)", true, 0.61f, 0, std::nullopt};
+    r[1] = {Bus::Input, "Sea Legs", true, 0.69f, 0, std::nullopt};
+    r[2] = {Bus::Input, "Cosmic", true, 0.0f, 0, std::nullopt};
+    r[3] = {Bus::Output, "3rd Wave", true, 1.0f, 6, -0.6};
+    r[4] = {Bus::Output, "Sea Legs", true, 0.44f, 0, 0.0};
+    r[5] = {Bus::Output, "Phones", false, 0.0f, 0, std::nullopt};
+    clip::Sources src;
+    src["3rd Wave"] = {{Bus::Input, "Gemini (U)", 5.5}, {Bus::Input, "Sea Legs", -0.6}, {Bus::Input, "Cosmic", -0.6},
+                       {Bus::Playback, "AN 5/6", 6.0}};
+    const std::vector<feedback::FxPair> pairs = {{"Sea Legs", "Sea Legs"}, {"Cosmic", "Cosmic"}};
+    CHECK(clip::summary(r) == "Clipping on 1 channel: Output 3rd Wave");
+    const std::string rep = clip::report(r, src, pairs);
+    CHECK(rep.find("1 channel clipped, most often first.\n\nOutput 3rd Wave reached the top of its meter 6 times.\n"
+                   "An output clips when its submix adds up to too much.\nIts own fader is at -0.6 dB.\n") !=
+          std::string::npos);
+    CHECK(rep.find("Channels turned up in its submix that were playing, loudest meter first:\n"
+                   "Input Sea Legs at -0.6 dB, meter 69%\nInput Gemini (U) at +5.5 dB, meter 61%\n") != std::string::npos);
+    CHECK(rep.find("2 channels more turned up in its submix but silent during the check: Input Cosmic and Playback "
+                   "AN 5/6.\n") != std::string::npos);
+    CHECK(rep.find("Input Gemini (U) is above 0 dB in this submix, so boosted on the way to this output: turn it "
+                   "down first.\n") != std::string::npos);
+    CHECK(rep.find("Effects that come back louder than they go out:\nThe Sea Legs return peaked at 69% of the meter, "
+                   "its send at 44%.\n") != std::string::npos);
+    CHECK(rep.find("The Cosmic return") == std::string::npos);  // its send was not heard
+    CHECK(rep.find("Channels that played, loudest first:\nOutput 3rd Wave: 100%, reached the top 6 times\n") !=
+          std::string::npos);
+    CHECK(rep.find("Silent during the check: Input Cosmic.\n") != std::string::npos);
+    CHECK(rep.find("1 channel sent no level meter data, so it could not be checked: Output Phones.\n") !=
+          std::string::npos);
+    {
+        auto quiet = r;
+        quiet[3].clips = 0;
+        quiet[3].peak = 0.76f;
+        CHECK(clip::summary(quiet) == "Nothing clipped. Loudest: Output 3rd Wave, 76% of the meter");
+        CHECK((clip::report(quiet, {}, {}).find("Mixer > Find Distortion") != std::string::npos));
+        auto in = quiet;
+        in[0].clips = 2;
+        const std::string ri = clip::report(in, {}, {});
+        CHECK(ri.find("Input Gemini (U) reached the top of its meter 2 times.\nAn input clips before TotalMix FX "
+                      "mixes it") != std::string::npos);
+        auto out = r;  // a clipping output whose submix was not read
+        CHECK((clip::report(out, {}, {}).find("Its submix was not read") != std::string::npos));
+        CHECK((clip::summary({}) == "No level meter data arrived, so nothing could be checked"));
+    }
+
+    // Live warning: the bank shown on page 1, and the channel on page 2.
+    {
+        clip::LiveWatch w;
+        auto f = [](const std::string& a, float v) { return OscMessage::withFloat(a, v); };
+        auto t = [](const std::string& a, const std::string& text) {
+            OscMessage m(a);
+            m.args.push_back(OscArg::makeString(text));
+            return m;
+        };
+        int64_t now = 1000;
+        w.onReceive(f("/1/busOutput", 1.0f), now);
+        w.onReceive(f("/1/busInput", 0.0f), now);
+        w.onReceive(t("/1/trackname4", "3rd Wave"), now);
+        w.onReceive(f("/1/level4Left", 1.0f), now += 100);
+        CHECK(w.take().empty());  // just after the bank changed: the meter may be the old strip's
+        w.onReceive(f("/1/level4Left", 0.98f), now += 600);
+        CHECK(w.take().empty());  // not at the top
+        w.onReceive(f("/1/level4Right", 1.0f), now += 20);
+        w.onReceive(f("/1/level4Left", 1.0f), now += 20);
+        CHECK(w.take() == "Clipping on Output 3rd Wave");
+        w.onReceive(f("/1/level4Left", 1.0f), now += 5000);
+        CHECK(w.take().empty());  // said less than 10 seconds ago
+        w.onReceive(f("/1/level4Left", 1.0f), now += 5100);
+        CHECK(w.take() == "Clipping on Output 3rd Wave");
+        w.onReceive(f("/1/level5Left", 1.0f), now += 20);
+        CHECK(w.take().empty());  // no name for strip 5
+        w.onReceive(f("/2/busInput", 1.0f), now);
+        w.onReceive(t("/2/trackname", "Gemini (U)"), now);
+        w.onReceive(f("/2/levelLeft", 1.0f), now += 600);
+        w.onReceive(t("/1/trackname5", "AN 1"), now);
+        w.onReceive(f("/1/level4Left", 1.0f), now += 20);
+        CHECK(w.take() == "Clipping on Input Gemini (U)");  // the page 1 change came too late for strip 4
+    }
+
+    // Distortion test plan and diagnosis, with what the user heard on 11 December 2026.
+    {
+        const std::vector<std::string> ret = {"Sea Legs", "Cosmic", "Black DSP"};
+        const auto plan = clip::distortionPlan(ret);
+        CHECK(plan.size() == 6);
+        CHECK(clip::describeStep(plan[0], 3) == "everything on");
+        CHECK(clip::describeStep(plan[1], 3) == "every return down, only the dry sound");
+        CHECK(clip::describeStep(plan[2], 3) == "Sea Legs return down");
+        CHECK((clip::describeStep({{"A", "B"}}, 3) == "A and B returns down"));
+        CHECK(plan[5].down.empty());
+        const std::vector<bool> seaLegs = {false, true, true, false, false, false};
+        CHECK(clip::diagnosisSummary(ret, plan, seaLegs) == "The distortion comes from the Sea Legs effect");
+        const std::string d = clip::diagnose(ret, plan, seaLegs);
+        CHECK(d.find("Step 3, Sea Legs return down: distortion stopped or much less\nStep 4, Cosmic return down: "
+                     "distorted\n") != std::string::npos);
+        CHECK(clip::diagnosisSummary(ret, plan, std::vector<bool>(6, false)) ==
+              "The distortion was there in every step, even with every return down");
+        CHECK(clip::diagnosisSummary(ret, plan, std::vector<bool>(6, true)) ==
+              "You marked every step as clean, including the ones with everything on, so the distortion did not "
+              "happen during the test");
+        CHECK(clip::diagnosisSummary(ret, plan, {false, true, false, false, false, false}) ==
+              "The distortion stopped only with every return down, so more than one of these effects distorts, or "
+              "they distort only together");
+        CHECK(clip::diagnosisSummary(ret, plan, {true, true, true, false, false, false}) ==
+              "The distortion came and went even with everything on, in step 1, so these results are not reliable");
+        CHECK(clip::diagnosisSummary(ret, plan, {false, false, true, false, true, false}) ==
+              "The results do not point to one effect");
+        const auto one = clip::distortionPlan({"Sea Legs"});
+        CHECK(one.size() == 3 && one[1].down.size() == 1);
+        CHECK(clip::diagnosisSummary({"Sea Legs"}, one, {false, true, false}) ==
+              "The distortion comes from the Sea Legs effect");
+        CHECK((clip::distortionPlan({}).empty()));
+    }
+
+    // The sequencer, against the simulated TotalMix FX.
+    auto setup = [](SeqHarness& h) {
+        h.tm.names[0] = {"AN 1/2", "", "AN 3", "Vocal", "AN 5", "AN 6", "AN 7", "AN 8", "ADAT 1", "ADAT 2"};
+        h.tm.names[1] = {"PB 1", "PB 2", "PB 3"};
+        h.tm.names[2] = {"Main", "", "Phones"};
+        h.tm.submixNames = h.tm.names[2];
+        std::string e;
+        CHECK(h.seq.startSubmixScan(1, h.now, e));
+        CHECK(h.run(120000).has_value());
+        h.tm.log.clear();
+    };
+    auto sentNumbers = [](const SeqHarness& h, bool submix) {
+        bool any = false;
+        for (const auto& l : h.tm.log)
+            any = any || l.rfind("/setBankStart", 0) == 0 || (submix && l.rfind("/setSubmix", 0) == 0);
+        return any;
+    };
+    {  // Clipping check: Main clips; Vocal is boosted into it.
+        SeqHarness h;
+        setup(h);
+        h.tm.level[2][0] = 1.0f;   // Main
+        h.tm.level[2][2] = 0.3f;   // Phones
+        h.tm.level[0][3] = 0.6f;   // Vocal
+        h.tm.level[0][2] = 0.2f;   // AN 3
+        h.tm.level[0][9] = 0.0f;   // ADAT 2: silent
+        h.tm.level[1][1] = 0.4f;   // PB 2
+        h.tm.mix[{0, 3}] = static_cast<float>(scale::dbToFader(4.0));    // Vocal in Main
+        h.tm.mix[{0, 2}] = static_cast<float>(scale::dbToFader(-10.0));  // AN 3 in Main
+        h.tm.mix[{2, 3}] = static_cast<float>(scale::dbToFader(-20.0));  // Vocal in Phones: not Main's business
+        h.tm.pmix[{0, 1}] = static_cast<float>(scale::dbToFader(0.0));   // PB 2 in Main
+        h.tm.volume[2][0] = static_cast<float>(scale::dbToFader(-3.0));
+        h.tm.bankStart = 2;
+        h.tm.submix = 2;  // Phones shown
+        h.tm.page = 2;
+        CHECK(h.seq.startClipScan(2, 1000, h.now, err));
+        const auto f = h.run(240000);
+        CHECK(f && f->ok && f->text == "Clipping check finished, 14 channels checked");
+        CHECK(h.seq.clipVersion() == 1);
+        const auto& rd = h.seq.clipReadings();
+        auto find = [&](Bus b, const std::string& n) -> const Reading* {
+            for (const auto& x : rd)
+                if (x.bus == b && x.name == n) return &x;
+            return nullptr;
+        };
+        const Reading* main = find(Bus::Output, "Main");
+        CHECK(main && main->heard && main->clips == 1 && main->peak == 1.0f && main->faderDb &&
+              near(*main->faderDb, -3.0, 0.05));
+        const Reading* vocal = find(Bus::Input, "Vocal");
+        CHECK(vocal && vocal->heard && near(vocal->peak, 0.6) && vocal->clips == 0);
+        const Reading* an12 = find(Bus::Input, "AN 1/2");
+        CHECK(an12 && !an12->heard);
+        const auto& sources = h.seq.clipSources();
+        CHECK(sources.size() == 1 && sources.count("Main"));
+        if (sources.count("Main")) {
+            const auto& s = sources.at("Main");
+            CHECK(s.size() == 3);
+            auto has = [&](Bus b, const std::string& n, double db) {
+                return std::any_of(s.begin(), s.end(), [&](const clip::Source& x) {
+                    return x.bus == b && x.name == n && near(x.db, db, 0.05);
+                });
+            };
+            CHECK(has(Bus::Input, "Vocal", 4.0) && has(Bus::Input, "AN 3", -10.0) && has(Bus::Playback, "PB 2", 0.0));
+        }
+        CHECK(clip::summary(rd) == "Clipping on 1 channel: Output Main");
+        CHECK((clip::report(rd, sources, {}).find("Input Vocal at +4.0 dB, meter 60%\n") != std::string::npos));
+        CHECK(!h.tm.crashed);
+        CHECK(h.tm.submix == 2 && h.tm.bus == 0 && h.tm.bankStart == 2 && h.tm.page == 2);  // all put back
+        CHECK(!sentNumbers(h, false));
+        CHECK((h.tm.mix[{0, 3}] == static_cast<float>(scale::dbToFader(4.0))));  // nothing in the mix changed
+    }
+
+    // The distortion test: what the faders are at each step, read when the step is announced.
+    auto runTest = [](SeqHarness& h, std::vector<std::pair<float, float>>& atStep, int stopAtStep,
+                      std::vector<std::string>& notices) {
+        for (const int64_t end = h.now + 240000; h.now < end; h.now += 20) {
+            std::vector<OscMessage> in;
+            in.swap(h.tm.outbox);
+            for (const auto& m : in) h.seq.onReceive(m);
+            if (h.now % 100 == 0) h.tm.sendMeters();
+            auto f = h.seq.tick(h.now);
+            if (const std::string n = h.seq.takeNotice(); !n.empty()) {
+                notices.push_back(n);
+                if (n.rfind("Step ", 0) == 0) {
+                    atStep.emplace_back(h.tm.mix[{0, 3}], h.tm.mix[{0, 9}]);
+                    if (static_cast<int>(atStep.size()) == stopAtStep) h.seq.cancel(1);
+                }
+            }
+            if (f) return f;
+        }
+        return std::optional<voice::CommandSequencer::Finished>();
+    };
+    {  // Vocal is in the first bank, ADAT 2 only in the last, which overlaps it.
+        SeqHarness h;
+        setup(h);
+        h.tm.mix[{0, 3}] = 0.7f;
+        h.tm.mix[{0, 9}] = 0.8f;
+        h.tm.mix[{2, 3}] = 0.5f;  // Phones: another submix, never touched
+        h.tm.bankStart = 2;
+        h.tm.page = 2;
+        CHECK((h.seq.startDistortionTest({"Vocal", "ADAT 2", "Vocal"}, 2000, 2, h.now, err)));
+        CHECK(h.seq.distortionTestRunning());
+        std::vector<std::pair<float, float>> at;
+        std::vector<std::string> notices;
+        const auto f = runTest(h, at, 0, notices);
+        CHECK(f && f->ok && f->text == "Distortion test finished. The faders are back as they were");
+        CHECK(!h.seq.distortionTestRunning());
+        CHECK(h.seq.distortionVersion() == 1 && h.seq.distortionSubmix() == "Main");
+        CHECK(h.seq.distortionReturns().size() == 2 && h.seq.distortionPlan().size() == 5);
+        CHECK(at.size() == 5);
+        if (at.size() == 5) {
+            CHECK(at[0] == std::make_pair(0.7f, 0.8f));  // everything on
+            CHECK(at[1] == std::make_pair(0.0f, 0.0f));  // every return down
+            CHECK(at[2] == std::make_pair(0.0f, 0.8f));  // Vocal down
+            CHECK(at[3] == std::make_pair(0.7f, 0.0f));  // ADAT 2 down
+            CHECK(at[4] == std::make_pair(0.7f, 0.8f));  // everything on
+        }
+        CHECK(notices.size() == 6 && notices.back() == "Test finished. Putting the faders back");
+        CHECK((h.tm.mix[{0, 3}] == 0.7f && h.tm.mix[{0, 9}] == 0.8f && h.tm.mix[{2, 3}] == 0.5f));
+        CHECK(h.tm.submix == 0 && h.tm.bus == 0 && h.tm.bankStart == 2 && h.tm.page == 2);
+        CHECK(!sentNumbers(h, true) && !h.tm.crashed);
+    }
+    {  // Cancelled during step 2, with both returns down: they are put back first.
+        SeqHarness h;
+        setup(h);
+        h.tm.mix[{0, 3}] = 0.7f;
+        h.tm.mix[{0, 9}] = 0.8f;
+        h.tm.bus = 2;
+        CHECK((h.seq.startDistortionTest({"Vocal", "ADAT 2"}, 2000, 1, h.now, err)));
+        std::vector<std::pair<float, float>> at;
+        std::vector<std::string> notices;
+        const auto f = runTest(h, at, 2, notices);
+        CHECK(at.size() == 2 && at.back() == std::make_pair(0.0f, 0.0f));
+        CHECK(f && f->ok && f->text == "Distortion test stopped. The faders are back as they were");
+        CHECK(h.seq.distortionVersion() == 0 && !h.seq.distortionTestRunning());
+        CHECK((h.tm.mix[{0, 3}] == 0.7f && h.tm.mix[{0, 9}] == 0.8f));
+        CHECK(h.tm.bus == 2 && h.tm.page == 1);
+    }
+    {  // A return that is not on the Inputs row: nothing changes.
+        SeqHarness h;
+        setup(h);
+        h.tm.mix[{0, 3}] = 0.7f;
+        CHECK((h.seq.startDistortionTest({"Vocal", "Sea Legs"}, 2000, 1, h.now, err)));
+        const auto f = h.run(240000);
+        CHECK(f && !f->ok &&
+              f->text == "Nothing was changed: could not find Sea Legs on the Inputs row, or read its fader. Check the "
+                         "returns in Mixer > Feedback Pairs");
+        CHECK((h.tm.mix[{0, 3}] == 0.7f && !h.seq.distortionTestRunning()));
+        bool volume = false;
+        for (const auto& l : h.tm.log) volume = volume || l.rfind("/1/volume", 0) == 0;
+        CHECK(!volume);
+    }
+    CHECK(!SeqHarness().seq.startDistortionTest({}, 2000, 1, 0, err) &&
+          err == "No effect returns to test. Add your effects in Mixer > Feedback Pairs.");
+}
+
 int main() {
     testPortCheck();
     testOscRoundTrip();
@@ -1599,6 +1902,7 @@ int main() {
     testVoiceParse();
     testSequencer();
     testFeedback();
+    testClip();
     testWorkspace();
     testMackie();
     testBeatStepPro();

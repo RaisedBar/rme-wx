@@ -38,6 +38,8 @@ struct Settings {
     // that turning a knob on the interface (e.g. the main volume) is said once it settles. Bank,
     // row and page changes have their own short wait.
     double announceDebounceSeconds = 0.5;
+    // View > Speak in the Background: announcements reach JAWS while another program is in front.
+    bool backgroundSpeech = true;
     // Saved by earlier versions (and test builds) without being chosen: read as the default.
     static bool oldDefaultDebounce(double v) { return v == 0.05 || v == 0.1; }
     static constexpr double kMaxDebounceSeconds = 5.0;
@@ -57,6 +59,12 @@ struct Settings {
     // to each bank for this many seconds.
     int noiseThresholdDb = -80;
     int noiseListenSeconds = 2;
+
+    // Mixer > Check for Clipping: how long to listen to each bank. Mixer > Warn About Clipping: say
+    // when a channel shown clips. Mixer > Find Distortion: how long each step lasts.
+    int clipListenSeconds = 5;
+    bool clipWarnings = true;
+    int distortionStepSeconds = 15;
 
     // Mixer > Rename Channel: the TotalMix FX Quick Workspace (1 to 30) the new name is written to
     // and loaded from.

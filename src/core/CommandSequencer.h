@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "ClipCheck.h"
 #include "FeedbackCheck.h"
 #include "Osc.h"
 #include "VoiceCommand.h"
@@ -72,6 +73,33 @@ public:
     // Counts up each time a noise scan finishes.
     uint64_t noiseVersion() const { return noiseVersion_; }
 
+    // Listens like the noise scan, but keeps each channel's level meter numbers and counts how often
+    // they reach the top (clip::kTopOfMeter). Then, for every output that clipped and whose submix was
+    // learned, selects that submix and reads the faders of the Inputs and Playbacks rows, to say what
+    // the output's level is made of. Submix, row, bank and page are put back; nothing in the mix changes.
+    bool startClipScan(int userPage, int64_t listenMs, int64_t nowMs, std::string& error);
+    // The channels the last clipping check listened to, in row and strip order.
+    const std::vector<clip::Reading>& clipReadings() const { return clip_; }
+    // The channels turned up in each clipping output's submix, by output name.
+    const clip::Sources& clipSources() const { return clipSources_; }
+    // Counts up each time a clipping check finishes.
+    uint64_t clipVersion() const { return clipVersion_; }
+
+    // The distortion test. In the submix shown, turns the Inputs strips named in 'returns' (effect
+    // returns) down step by step as clip::distortionPlan() says, 'stepMs' each, and gives "Step 1",
+    // "Step 2" ... through takeNotice() once each step's faders are set. Every fader is read before
+    // the first change and put back at the end, and also when the test is cancelled. Fails before
+    // changing anything if a return is not on the Inputs row or its fader cannot be read.
+    bool startDistortionTest(const std::vector<std::string>& returns, int64_t stepMs, int userPage, int64_t nowMs,
+                             std::string& error);
+    bool distortionTestRunning() const { return active_ && distRunning_; }
+    const std::vector<clip::Step>& distortionPlan() const { return distPlan_; }
+    const std::vector<std::string>& distortionReturns() const { return distReturns_; }
+    // The submix the last test changed faders in.
+    const std::string& distortionSubmix() const { return distSubmix_; }
+    // Counts up each time a test runs through all its steps (not when cancelled).
+    uint64_t distortionVersion() const { return distVersion_; }
+
     void onReceive(const OscMessage& m);
 
     struct Finished {
@@ -81,7 +109,9 @@ public:
     std::optional<Finished> tick(int64_t nowMs);
 
     bool busy() const { return active_; }
-    void cancel();
+    // Stops the command. A distortion test does not stop at once: it puts its faders back first,
+    // then finishes. 'userPageAfter' (1..4), if given, is the page to leave TotalMix FX on.
+    void cancel(int userPageAfter = 0);
 
     // Names learned while selecting channels by number and during name scans.
     std::vector<NamedChannel> learnedNames() const;
@@ -255,6 +285,56 @@ private:
     std::vector<std::string> fbSkipped_;
     feedback::Levels fbScanned_, fbLevels_;
     uint64_t fbVersion_ = 0;
+
+    // Bank walking for the clipping check and the distortion test: to the first bank of the row
+    // shown, then each bank in turn ('visit' gets the bank's index, 0 first); TotalMix's own buttons
+    // stop at the ends of the row.
+    void toFirstBank(int presses, std::function<void()> then);
+    void eachBank(int index, std::function<void(int)> visit, std::function<void()> then);
+
+    // Clipping check (shares the noise scan's walk through the rows).
+    enum class MeterScan { Noise, Clip };
+    MeterScan meterScan_ = MeterScan::Noise;
+    void recordClip(int bus);
+    void readClipSources();
+    void clipSubmix(size_t i);
+    void clipRow(size_t i, int bus);
+    void recordSources(size_t i, int bus);
+    void finishClipScan();
+    std::map<std::string, float> clipPeaks_;  // "/1/level3Left" -> highest value while listening
+    std::map<std::string, int> clipCounts_;   // ... -> times it reached the top
+    std::set<std::string> clipAtTop_;         // meters at the top now
+    std::vector<clip::Reading> clip_, clipScanned_;
+    clip::Sources clipSources_, clipSourcesScanned_;
+    std::vector<std::pair<std::string, Submix>> clipOutputs_;  // clipped outputs and their submixes
+    uint64_t clipVersion_ = 0;
+
+    // Distortion test.
+    struct DistStrip {
+        std::string name;
+        int bank = -1;  // bank index on the Inputs row, 0 first
+        int strip = 0;  // 1..8 in that bank
+        float original = 0.0f;
+        float now = 0.0f;
+    };
+    void distFind(int presses);
+    void distReady();
+    void distStep(size_t k);
+    // Sets each return to its value in 'down' (0) or its original, moving bank by bank.
+    void distApply(const std::vector<std::string>& down, size_t i, std::function<void()> then);
+    void distGoTo(int bank, std::function<void()> then);
+    void distRestore();
+    std::vector<DistStrip> dist_;
+    std::vector<clip::Step> distPlan_;
+    std::vector<std::string> distReturns_;
+    std::string distSubmix_;
+    int64_t distStepMs_ = 15000;
+    int distBank_ = 0;      // the bank index shown
+    int distLastBank_ = 0;  // the last bank's index (it can overlap the one before)
+    bool distRunning_ = false;
+    bool distChanged_ = false;    // a fader has been changed: put them back if the test stops
+    bool distRestoring_ = false;
+    uint64_t distVersion_ = 0;
 
     // Noise scan.
     int64_t noiseListenMs_ = 2000;

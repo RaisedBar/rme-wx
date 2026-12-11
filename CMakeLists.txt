@@ -47,6 +47,7 @@ add_library(TotalMixCore STATIC
     src/core/VoiceCommand.cpp     src/core/VoiceCommand.h
     src/core/CommandSequencer.cpp src/core/CommandSequencer.h
     src/core/Workspace.cpp        src/core/Workspace.h
+    src/core/ClipCheck.cpp        src/core/ClipCheck.h
     src/core/FeedbackCheck.cpp    src/core/FeedbackCheck.h
     src/core/Mackie.cpp           src/core/Mackie.h
 )
@@ -78,6 +79,7 @@ set(APP_SOURCES
     src/app/OscSettingsDialog.cpp src/app/OscSettingsDialog.h
     src/app/SettingsStore.cpp     src/app/SettingsStore.h
     src/app/ChangeAnnouncer.cpp   src/app/ChangeAnnouncer.h
+    src/app/ClipCheckDialog.cpp src/app/ClipCheckDialog.h
     src/app/NoiseCheckDialog.cpp src/app/NoiseCheckDialog.h
     src/app/VoiceSettingsDialog.cpp src/app/VoiceSettingsDialog.h
     src/app/RenameChannelDialog.cpp src/app/RenameChannelDialog.h
@@ -113,6 +115,14 @@ if(WIN32)
                 "${TM_WEBVIEW2_LOADER_DIR}/$<$<CONFIG:Debug>:debug/>bin/WebView2Loader.dll"
                 "$<TARGET_FILE_DIR:TotalMixAccess>"
             COMMENT "Copying WebView2Loader.dll")
+    endif()
+    # NVDA's controller client, loaded at run time to speak while the app is in the background.
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        add_custom_command(TARGET TotalMixAccess POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nvda-controller-client/x64/nvdaControllerClient.dll"
+                "$<TARGET_FILE_DIR:TotalMixAccess>"
+            COMMENT "Copying nvdaControllerClient.dll")
     endif()
     # The static wxWebView library asks for WebView2LoaderStatic.lib by name only, so the
     # linker needs vcpkg's lib folder in its search path.

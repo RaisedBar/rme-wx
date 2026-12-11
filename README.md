@@ -103,6 +103,24 @@ control: "Mixer, AN 1, Volume slider" or "Channel Settings, AN 1, Volume slider"
 label of a group box before the control in it, so on the Mixer the tab's name goes into the strip's
 label ("Mixer, AN 1") until the focus leaves the strip.
 
+TotalMix Access keeps speaking while another program is in front, such as your DAW: changes from a
+control surface or voice command, clipping and feedback warnings, test steps and finished checks.
+Screen readers ignore announcements from a window in the background, so then it speaks through the
+screen reader's own interface:
+
+- NVDA: through NV Access's controller client, `nvdaControllerClient.dll`, which the build copies next
+  to the exe from `third_party/nvda-controller-client` (LGPL 2.1, see the licence there). Ship it with
+  the app.
+- JAWS: through JAWS's own API, which is installed with JAWS.
+- VoiceOver on macOS: through AppleScript. Turn on "Allow VoiceOver to be controlled with AppleScript"
+  in VoiceOver Utility, under General. The first time, macOS asks whether TotalMix Access may control
+  VoiceOver; choose Allow. If you chose Don't Allow, change it in System Settings > Privacy & Security >
+  Automation.
+- Narrator and other screen readers hear nothing from it in the background.
+
+Nothing is spoken in the background while Windows is locked or shows a secure screen. View > Speak in
+the Background turns background speech off.
+
 The Mixer tab looks like TotalMix FX. The row selector and bank navigation are at the top. The channel
 strips run left to right. TotalMix FX's Control Room and Global sections have tabs of their own, so
 Tab goes from the last strip's last control back to the row selector. Each strip shows, top to bottom:
@@ -202,6 +220,35 @@ once Voice > Learn Channel Names has run.
   each channel. It then puts the row, bank and page back, speaks a summary and opens a report: the
   channels above the level, loudest first, then any channel without level data, then every channel
   checked. The report is plain text and can be copied. Changing the page cancels the check.
+- Mixer > Check for Clipping finds channels whose level meter reaches the top (full scale) and says
+  where the level comes from. Play the music that clips, ideally a loop or a held chord, and keep
+  playing until the report opens. Choose how long to listen to each bank (default 5 seconds).
+  TotalMix Access shows every bank of the Inputs, Playbacks and Outputs rows in turn, as the noise
+  check does, and counts how often each meter reaches the top. Then, for each output that clipped, it
+  selects that output's submix (using only submix numbers it has learned) and reads the Inputs and
+  Playbacks faders, to list the channels that feed it. It changes nothing in the mix, puts the submix,
+  row, bank and page back, speaks a summary and opens a report:
+  - each channel that clipped, most often first. An input clipped before TotalMix FX: lower what is
+    plugged in, or the input's gain or reference level. A playback came clipped from the computer. An
+    output's submix adds up to too much: the report lists the channels turned up in it that were
+    playing, with their faders and meter peaks, and says which are above 0 dB;
+  - effects in Feedback Pairs whose return peaked clearly higher than their send, which may be
+    distorting;
+  - every channel that played, loudest first, then the silent ones.
+  Meter readings are a percentage of the meter's height. TotalMix FX sends no dB value for its meters,
+  so none is given.
+- Mixer > Warn About Clipping (on by default) says "Clipping on Output 3rd Wave" when a meter of the
+  bank shown, or of the channel on Channel Settings, reaches the top: once per channel every 10
+  seconds, and never while a check or voice command is running.
+- Mixer > Find Distortion finds which external effect distorts, when the distortion is made inside an
+  effect and no meter reaches the top. Choose the effect returns to test (from Feedback Pairs) and
+  how long each step lasts (default 15 seconds), then play continuously, the same way throughout.
+  In the submix TotalMix FX shows, the test has everything on, then every return down, then each
+  return down on its own, then everything on again. Each step is announced by its number only
+  ("Step 3"), so you judge by ear. Afterwards, tick the steps where the distortion stopped; the result
+  says what each step was and which effect it points to, or that it comes from the dry sound. Every
+  fader is read before anything changes and put back at the end. Switching to another page stops the
+  test, and the faders are still put back.
 - Feedback warnings for external effects. An effect is fed from a submix (its send) and comes back on
   an input (its return). If the return's fader is up in its own submix, or effects feed each other
   round a chain (Cosmic into Sea Legs and Sea Legs into Cosmic), the sound feeds back.

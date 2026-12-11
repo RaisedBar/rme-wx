@@ -74,6 +74,9 @@ private:
     void learnSubmixNamesOnce();
     void saveLayout();  // what the submix scan learned, into settings.xml
     void checkNoise();
+    void checkClipping();
+    void findDistortion();
+    void toggleClipWarnings();
     // Channel names for the parser: learned ones (with numbers) and the bank shown.
     std::vector<rme::voice::NamedChannel> voiceNames() const;
     void updateVoiceNames();
@@ -123,6 +126,11 @@ private:
     wxNotebook* book_ = nullptr;
     MixerPanel* mixer_ = nullptr;
     uint64_t noiseShown_ = 0;     // seq_.noiseVersion() last reported
+    uint64_t clipShown_ = 0;      // seq_.clipVersion() last reported
+    uint64_t distortionShown_ = 0;  // seq_.distortionVersion() last asked about
+    rme::clip::LiveWatch clipWatch_;  // Mixer > Warn About Clipping
+    wxMenuItem* clipWarnItem_ = nullptr;
+    wxMenuItem* backgroundItem_ = nullptr;  // View > Speak in the Background
     // Feedback check: Mixer > Check for Feedback, and while mixing from the faders page 1 shows.
     void checkFeedback();
     bool editFeedbackPairs();  // false if cancelled

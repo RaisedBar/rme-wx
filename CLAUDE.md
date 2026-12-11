@@ -70,3 +70,33 @@ and the page switch.
   after every relink, so the app fails with 0xC0000135. This machine's vcpkg (`C:\Users\tim\vcpkg`) has
   cc68f7fe81 cherry-picked as 449e1b1ef9 (10 December 2026). If the exe will not start after a build, check
   that `bin\x64\Debug` holds the wx DLLs.
+
+## Level meters, clipping and distortion (measured 11 December 2026)
+
+- TotalMix FX sends level meters only as numbers 0 to 1 (`/1/level3Left`), never with a `Val` display string,
+  even while values move. A channel at full scale reads exactly 1.0; below that the values come in steps of
+  about 0.024. The dB scale is not known, so the clipping check gives percentages of the meter. The noise
+  check and Ctrl+Shift+L still read only the `Val` strings, so they probably get no meter data: not yet fixed.
+- `src/core/ClipCheck.h` holds the clipping report, the live warning (`LiveWatch`) and the distortion test's
+  plan and diagnosis; `CommandSequencer::startClipScan` and `startDistortionTest` drive TotalMix FX. On page 1
+  the Inputs and Playbacks faders are the levels sent to the selected submix; the Outputs faders are the
+  outputs' own.
+- The distortion test changes the user's live mix. It must always put the faders back, also when cancelled
+  (`CommandSequencer::cancel` runs `distRestore` instead of stopping), and goes back from the last bank via the
+  first bank, because the last bank can overlap the one before.
+- The user's case: the 3rd Wave output clipped because Gemini (U) was at +5.5 dB in its submix (fixed by
+  setting it to -6 dB). The distortion they still heard came from the Sea Legs pedal, found by the step test;
+  lowering the send to it did not help.
+- Not yet tried with the real TotalMix FX: the three Mixer menu commands as built, and how JAWS reads their
+  dialogs.
+
+## Speaking in the background (added 11 December 2026)
+
+Screen readers ignore UIA notifications from background windows, so while no window of the app is in the
+foreground, `a11y::announce` (`src/app/Announce_msw.cpp`) calls JAWS's `FreedomSci.JawsApi` `SayString` late-bound
+(64-bit `FSAPI.dll` is registered on this PC), after trying NVDA's controller client (`third_party/nvda-controller-client`,
+LGPL, loaded only from the exe's folder; the build copies it there). Nothing is spoken off the user's desktop (lock
+screen, UAC). On macOS, `Accessibility_mac.mm` asks VoiceOver through AppleScript while `[NSApp isActive]` is false;
+`Info.plist.in` has `NSAppleEventsUsageDescription`. The user chose to have everything spoken in the background (View >
+Speak in the Background, on by default). Not yet heard working with JAWS or NVDA, and the macOS code has never been
+compiled (no Mac here).

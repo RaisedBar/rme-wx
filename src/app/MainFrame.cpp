@@ -16,6 +16,7 @@
 #include "Accessibility.h"
 #include "ContextHelp.h"
 #include "MixerPanel.h"
+#include "ClipCheckDialog.h"
 #include "FeedbackPairsDialog.h"
 #include "NoiseCheckDialog.h"
 #include "OscSettingsDialog.h"
@@ -84,6 +85,10 @@ enum {
     ID_SpeakLevels,
     ID_LearnSubmixes,
     ID_CheckNoise,
+    ID_CheckClipping,
+    ID_FindDistortion,
+    ID_ClipWarnings,
+    ID_BackgroundSpeech,
     ID_CheckFeedback,
     ID_FeedbackPairs,
     ID_RenameChannel,
@@ -306,6 +311,10 @@ void MainFrame::buildMenu() {
     mix->Append(ID_SpeakLevels, "Speak &Levels\tCtrl+Shift+L");
     mix->Append(ID_LearnSubmixes, "Learn &Submix Names");
     mix->Append(ID_CheckNoise, "Check for Nois&e...");
+    mix->Append(ID_CheckClipping, "Chec&k for Clipping...");
+    mix->Append(ID_FindDistortion, "Find &Distortion...");
+    clipWarnItem_ = mix->AppendCheckItem(ID_ClipWarnings, "Warn Abou&t Clipping");
+    clipWarnItem_->Check(settings_.clipWarnings);
     mix->Append(ID_CheckFeedback, "Check for &Feedback");
     mix->Append(ID_FeedbackPairs, "Feedback P&airs...");
     mix->AppendSeparator();
@@ -322,6 +331,10 @@ void MainFrame::buildMenu() {
     view->AppendSeparator();
     view->AppendCheckItem(ID_ShowLog, "OSC &Log")->Check(true);
     view->Append(ID_ClearLog, "&Clear Log");
+    view->AppendSeparator();
+    backgroundItem_ = view->AppendCheckItem(ID_BackgroundSpeech, "Speak in the &Background");
+    backgroundItem_->Check(settings_.backgroundSpeech);
+    a11y::setBackgroundSpeech(settings_.backgroundSpeech);
 
     auto* help = new wxMenu;
     help->Append(ID_ContextHelp, "&Help for the Current Item\tF1");
@@ -379,6 +392,19 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { speakLevels(); }, ID_SpeakLevels);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnSubmixNames(); }, ID_LearnSubmixes);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkNoise(); }, ID_CheckNoise);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkClipping(); }, ID_CheckClipping);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { findDistortion(); }, ID_FindDistortion);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { toggleClipWarnings(); }, ID_ClipWarnings);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        settings_.backgroundSpeech = !settings_.backgroundSpeech;
+        backgroundItem_->Check(settings_.backgroundSpeech);
+        a11y::setBackgroundSpeech(settings_.backgroundSpeech);
+        wxString saveErr;
+        if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+        announceStatus(settings_.backgroundSpeech ? "Speaking in the background on"
+                                                  : "Speaking in the background off",
+                       false);
+    }, ID_BackgroundSpeech);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkFeedback(); }, ID_CheckFeedback);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { editFeedbackPairs(); }, ID_FeedbackPairs);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { renameChannel(); }, ID_RenameChannel);
@@ -521,7 +547,10 @@ bool MainFrame::ensureMixer(bool sayTab) {
 }
 
 void MainFrame::onPageChanged() {
-    if (seq_.busy()) {
+    if (seq_.distortionTestRunning()) {
+        seq_.cancel(currentPage());
+        announceStatus("Stopping the distortion test and putting the faders back", false);
+    } else if (seq_.busy()) {
         seq_.cancel();
         announceStatus("Cancelled: changing the page stops the command or check in progress", false);
     }
@@ -590,6 +619,7 @@ void MainFrame::dispatch(const rme::OscMessage& m) {
     for (auto& l : surfaces_) l->surface->onOsc(m);
     liveLevels_.onReceive(m);
     if (liveLevels_.takeChanged()) levelsChangedAt_ = nowMs();
+    clipWatch_.onReceive(m, nowMs());
 
     std::string base;
     const bool isVal = rme::splitValSuffix(m.address, base);
@@ -652,6 +682,9 @@ void MainFrame::onTimer(wxTimerEvent&) {
     checkRename(now);
     const auto done = seq_.tick(now);
     if (const std::string notice = seq_.takeNotice(); !notice.empty()) announceStatus(wxString::FromUTF8(notice), false);
+    // Not while a check or command moves through the banks: the names and meters change under it.
+    if (const std::string clipping = clipWatch_.take(); !clipping.empty() && settings_.clipWarnings && !seq_.busy())
+        announceStatus(wxString::FromUTF8(clipping), true);
     if (done) {
         voiceQuietUntil_ = now + kVoiceQuietMs;
         quietUntil_ = now + kQuietMs;
@@ -664,6 +697,31 @@ void MainFrame::onTimer(wxTimerEvent&) {
             const wxString report = wxString::FromUTF8(rme::voice::noiseReport(readings, settings_.noiseThresholdDb));
             CallAfter([this, report]() {
                 NoiseReportDialog dlg(this, report);
+                dlg.ShowModal();
+            });
+        } else if (done->ok && seq_.clipVersion() != clipShown_) {
+            clipShown_ = seq_.clipVersion();
+            const auto& readings = seq_.clipReadings();
+            const bool clipped = std::any_of(readings.begin(), readings.end(), [](const auto& r) { return r.clips > 0; });
+            announceStatus("Clipping check finished. " + wxString::FromUTF8(rme::clip::summary(readings)), clipped);
+            const wxString report =
+                wxString::FromUTF8(rme::clip::report(readings, seq_.clipSources(), feedbackPairs()));
+            CallAfter([this, report]() {
+                NoiseReportDialog dlg(this, report, "Clipping Check Report");
+                dlg.ShowModal();
+            });
+        } else if (done->ok && seq_.distortionVersion() != distortionShown_) {
+            distortionShown_ = seq_.distortionVersion();
+            announceStatus(wxString::FromUTF8(done->text), false);
+            const auto plan = seq_.distortionPlan();
+            const auto returns = seq_.distortionReturns();
+            CallAfter([this, plan, returns]() {
+                DistortionResultDialog ask(this, plan.size());
+                if (ask.ShowModal() != wxID_OK) return;
+                const auto clean = ask.clean();
+                announceStatus(wxString::FromUTF8(rme::clip::diagnosisSummary(returns, plan, clean)), false);
+                NoiseReportDialog dlg(this, wxString::FromUTF8(rme::clip::diagnose(returns, plan, clean)),
+                                      "Find Distortion Result");
                 dlg.ShowModal();
             });
         } else if (done->ok && seq_.feedbackVersion() != feedbackShown_) {
@@ -929,6 +987,79 @@ void MainFrame::checkNoise() {
                                     "report opens.",
                                     settings_.noiseListenSeconds),
                    false);
+}
+
+// ---- Clipping check and distortion test --------------------------------------------------------
+
+void MainFrame::checkClipping() {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return;
+    }
+    if (seq_.busy()) {
+        announceStatus("Still working on the last command. Try again when it has finished.", true);
+        return;
+    }
+    ClipCheckDialog dlg(this, settings_.clipListenSeconds);
+    if (dlg.ShowModal() != wxID_OK) return;
+    settings_.clipListenSeconds = dlg.listenSeconds();
+    wxString saveErr;
+    if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+    std::string err;
+    if (!seq_.startClipScan(currentPage(), settings_.clipListenSeconds * 1000LL, nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    announceStatus(wxString::Format("Checking for clipping, %d seconds for each bank. Keep playing until the report "
+                                    "opens.",
+                                    settings_.clipListenSeconds),
+                   false);
+}
+
+void MainFrame::findDistortion() {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return;
+    }
+    if (seq_.busy()) {
+        announceStatus("Still working on the last command. Try again when it has finished.", true);
+        return;
+    }
+    if (!settings_.feedbackPairsConfirmed && !editFeedbackPairs()) return;
+    std::vector<wxString> returns;
+    for (const auto& p : feedbackPairs()) {
+        const wxString r = wxString::FromUTF8(p.ret);
+        if (std::find(returns.begin(), returns.end(), r) == returns.end()) returns.push_back(r);
+    }
+    if (returns.empty()) {
+        announceStatus("No effects to test. Add each effect's send and return in Mixer > Feedback Pairs.", true);
+        return;
+    }
+    DistortionTestDialog dlg(this, returns, settings_.distortionStepSeconds);
+    if (dlg.ShowModal() != wxID_OK) return;
+    settings_.distortionStepSeconds = dlg.stepSeconds();
+    wxString saveErr;
+    if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+    std::vector<std::string> chosen;
+    for (const auto& r : dlg.chosen()) chosen.push_back(r.ToStdString(wxConvUTF8));
+    std::string err;
+    if (!seq_.startDistortionTest(chosen, settings_.distortionStepSeconds * 1000LL, currentPage(), nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    announceStatus(wxString::Format("Distortion test: %d steps of %d seconds. Start playing now and keep playing "
+                                    "until it says Test finished.",
+                                    static_cast<int>(rme::clip::distortionPlan(chosen).size()),
+                                    settings_.distortionStepSeconds),
+                   false);
+}
+
+void MainFrame::toggleClipWarnings() {
+    settings_.clipWarnings = !settings_.clipWarnings;
+    if (clipWarnItem_) clipWarnItem_->Check(settings_.clipWarnings);
+    wxString saveErr;
+    if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+    announceStatus(settings_.clipWarnings ? "Clipping warnings on" : "Clipping warnings off", false);
 }
 
 // ---- Feedback check ----------------------------------------------------------------------------

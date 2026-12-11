@@ -66,8 +66,38 @@ void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
     });
 }
 
+namespace {
+
+bool g_backgroundSpeech = true;
+
+// VoiceOver does not reliably speak announcements from an app in the background, so then it is asked
+// to speak through AppleScript. That needs "Allow VoiceOver to be controlled with AppleScript" in
+// VoiceOver Utility, and the user's permission for this app to control VoiceOver (macOS asks once).
+// After a failure it is tried again at most every 10 seconds, so a refusal costs little.
+bool voiceOverSay(const wxString& text) {
+    static double nextTry = 0;
+    const double now = [NSDate timeIntervalSinceReferenceDate];
+    if (now < nextTry || ![[NSWorkspace sharedWorkspace] isVoiceOverEnabled]) return false;
+    NSString* t = toNS(text);
+    t = [t stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
+    t = [t stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
+    t = [t stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    NSString* source = [NSString stringWithFormat:@"tell application \"VoiceOver\" to output \"%@\"", t];
+    NSAppleScript* script = [[NSAppleScript alloc] initWithSource:source];
+    NSDictionary* error = nil;
+    NSAppleEventDescriptor* result = [script executeAndReturnError:&error];
+    [script release];
+    if (!result) nextTry = now + 10;
+    return result != nil;
+}
+
+}  // namespace
+
+void setBackgroundSpeech(bool on) { g_backgroundSpeech = on; }
+
 void announce(wxWindow*, const wxString& text) {
     if (text.empty()) return;
+    if (g_backgroundSpeech && ![NSApp isActive] && voiceOverSay(text)) return;
     NSDictionary* info = @{
         NSAccessibilityAnnouncementKey : toNS(text),
         NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh),
