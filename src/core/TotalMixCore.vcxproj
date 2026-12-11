@@ -70,6 +70,7 @@
     <ClCompile Include="CommandSequencer.cpp" />
     <ClCompile Include="Workspace.cpp" />
     <ClCompile Include="FeedbackCheck.cpp" />
+    <ClCompile Include="Mackie.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Osc.h" />
@@ -82,6 +83,7 @@
     <ClInclude Include="CommandSequencer.h" />
     <ClInclude Include="Workspace.h" />
     <ClInclude Include="FeedbackCheck.h" />
+    <ClInclude Include="Mackie.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

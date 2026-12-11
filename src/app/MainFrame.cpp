@@ -23,6 +23,7 @@
 #include "Params.h"
 #include "PortCheck.h"
 #include "RenameChannelDialog.h"
+#include "SurfaceSettingsDialog.h"
 #include "VoiceCommand.h"
 #include "VoiceSettingsDialog.h"
 #include "Workspace.h"
@@ -99,6 +100,8 @@ enum {
     ID_VoiceLearn,
     ID_VoiceSettings,
     ID_VoiceCommands,
+    ID_SurfaceSettings,
+    ID_SurfaceHelp,
 };
 constexpr int64_t kVoiceQuietMs = 1000;  // after a voice command, while TotalMix re-sends the page
 const char* kAppTitle = "TotalMix Access";
@@ -246,6 +249,8 @@ MainFrame::MainFrame()
     buildMenu();
 
     if (!error.empty()) appendLog(error);
+
+
     Bind(wxEVT_TIMER, &MainFrame::onTimer, this, timer_.GetId());
     timer_.Start(20);
     appendLog("TotalMix Access ready. TotalMix > OSC Settings (Ctrl+M) sets the connection; F1 gives help on "
@@ -254,11 +259,13 @@ MainFrame::MainFrame()
     updateVoiceStatus();
     if (settings_.voiceEnabled) CallAfter([this]() { startVoice(); });
     if (firstRun_) CallAfter([this]() { showSettings(); });
+    if (!settings_.surfaces.empty()) CallAfter([this]() { updateSurfaces(); });
 }
 
 MainFrame::~MainFrame() {
     timer_.Stop();
     voice_.reset();
+    surfaces_.clear();  // closes their ports
     // The panels unregister their controls from ctx_ when destroyed, so destroy them while
     // ctx_ still exists.
     splitter_->Destroy();
@@ -275,6 +282,8 @@ void MainFrame::buildMenu() {
     tm->Append(ID_Refresh, "&Refresh Page\tF5");
     tm->AppendSeparator();
     tm->Append(ID_QuickWorkspace, "Load &Quick Workspace...\tCtrl+Shift+W");
+    tm->AppendSeparator();
+    tm->Append(ID_SurfaceSettings, "Control S&urfaces...\tCtrl+Shift+M");
 
     auto* mix = new wxMenu;
     mix->Append(ID_RowInputs, "&Inputs Row\tCtrl+Shift+I");
@@ -318,6 +327,7 @@ void MainFrame::buildMenu() {
     help->Append(ID_ContextHelp, "&Help for the Current Item\tF1");
     help->Append(ID_Shortcuts, "&Keyboard Shortcuts\tShift+F1");
     help->Append(ID_VoiceCommands, "&Voice Commands");
+    help->Append(ID_SurfaceHelp, "Control &Surfaces");
     help->Append(wxID_ABOUT, "&About");
 
     auto* bar = new wxMenuBar;
@@ -408,6 +418,8 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnChannelNames(); }, ID_VoiceLearn);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { showVoiceSettings(); }, ID_VoiceSettings);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { showVoiceCommands(); }, ID_VoiceCommands);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { showSurfaceSettings(); }, ID_SurfaceSettings);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { showSurfaceHelp(); }, ID_SurfaceHelp);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         wxAboutDialogInfo info;
         info.SetName(kAppTitle);
@@ -451,6 +463,7 @@ void MainFrame::showShortcuts() {
         "TotalMix FX:\n"
         "  Ctrl+M  OSC settings      Ctrl+K  check connection\n"
         "  F5  refresh the page      Ctrl+Shift+W  load a Quick Workspace\n"
+        "  Ctrl+Shift+M  control surfaces (Help > Control Surfaces lists their buttons)\n"
         "\n"
         "Voice:\n"
         "  Ctrl+Shift+V  voice control on / off (Help > Voice Commands lists the commands)\n",
@@ -574,6 +587,7 @@ void MainFrame::dispatch(const rme::OscMessage& m) {
     const bool level = m.address.find("/level") != std::string::npos;
     if (settings_.logIncoming && (!level || settings_.logLevels)) appendLog("< " + wxString::FromUTF8(rme::toString(m)));
     seq_.onReceive(m);
+    for (auto& l : surfaces_) l->surface->onOsc(m);
     liveLevels_.onReceive(m);
     if (liveLevels_.takeChanged()) levelsChangedAt_ = nowMs();
 
@@ -605,6 +619,20 @@ void MainFrame::onTimer(wxTimerEvent&) {
     });
     const int64_t now = nowMs();
     link_.onReceive(now, messages, replies);
+    for (auto& lp : surfaces_) {
+        SurfaceLink& l = *lp;
+        if (l.midi.isOpen()) {
+            for (const auto& m : l.midi.take()) {
+                l.surface->onMidi(m, now);
+                if (l.padsOnMain) l.surface->onPadMidi(m, now);
+            }
+            if (l.pads.isOpen())
+                for (const auto& m : l.pads.take()) l.surface->onPadMidi(m, now);
+            l.surface->tick(now);
+        } else if (l.retryAt > 0 && now >= l.retryAt) {
+            openSurface(l, true);
+        }
+    }
     const wxString where = wxString::Format("%s:%d", settings_.host, settings_.sendPort);
     switch (link_.tick(now)) {
         case rme::Link::Event::Started:
@@ -666,6 +694,9 @@ void MainFrame::onTimer(wxTimerEvent&) {
         std::vector<std::pair<int, wxString>> list;
         for (const auto& s : seq_.submixes()) list.emplace_back(s.index, wxString::FromUTF8(s.name));
         mixer_->setSubmixes(list);
+        std::vector<std::pair<int, std::string>> forSurface;
+        for (const auto& sm : seq_.submixes()) forSurface.emplace_back(sm.index, sm.name);
+        for (auto& l : surfaces_) l->surface->setSubmixes(forSurface);
         saveLayout();
         // Once: say that effects may have been found, until the user has confirmed the pairs.
         if (!settings_.feedbackPairsConfirmed && !pairsHintGiven_) {
@@ -1155,6 +1186,7 @@ void MainFrame::showSettings() {
     if (!SettingsStore::save(settings_, err)) announceStatus(err, true);
     if (settings_.bankSize != old.bankSize) {
         mixer_->setBankSize(settings_.bankSize);
+        for (auto& l : surfaces_) l->surface->setBankSize(settings_.bankSize);
         if (currentPage() == 1) refreshPage();
     }
     if (!settings_.sameConnection(old) || !sock_.isOpen())
@@ -1464,4 +1496,226 @@ void MainFrame::checkRename(int64_t now) {
                                         r.slot, r.slot),
                        true);
     }
+}
+
+// ---- Control surface ---------------------------------------------------------------------------
+
+void MainFrame::updateSurfaces() {
+    std::vector<std::unique_ptr<SurfaceLink>> keep;
+    bool added = false;
+    for (const SurfaceSettings& c : settings_.surfaces) {
+        if (!c.enabled) continue;
+        auto same = std::find_if(surfaces_.begin(), surfaces_.end(), [&c](const auto& l) { return l && l->config == c; });
+        if (same != surfaces_.end()) {
+            keep.push_back(std::move(*same));
+            continue;
+        }
+        auto link = std::make_unique<SurfaceLink>();
+        link->config = c;
+        SurfaceLink* l = link.get();
+        rme::mackie::SurfaceHost host;
+        host.beginChange = [this]() { return surfaceBeginChange(); };
+        host.sendOsc = [this](const rme::OscMessage& m) { send(m); };
+        host.sendMidi = [l](const rme::Bytes& b) { l->midi.send(b); };
+        host.say = [this](const std::string& text) {
+            // Not while a voice command or scan walks TotalMix FX through its pages: what it shows
+            // then is not what the surfaces control.
+            if (!seq_.busy()) appAnnouncer_.post("surface", wxString::FromUTF8(text));
+        };
+        host.sayChange = [this](const std::string& key, const std::string& text) {
+            // As ctx_.announceChange, but said only once the control has been still for a second:
+            // knobs are often turned a click at a time. The Mixer tab's announcement of the same
+            // change has the same key, so only one is said.
+            if (seq_.busy() || nowMs() < voiceQuietUntil_) return;
+            announcer_.post(wxString::FromUTF8(key), wxString::FromUTF8(text), kSurfaceSettleMs);
+        };
+        host.navigate = [this](rme::mackie::Nav where) { surfaceNavigate(where); };
+        host.run = [this](const rme::voice::Command& c) { surfaceRun(c); };
+        l->surface = std::make_unique<rme::mackie::Surface>(std::move(host));
+        l->surface->setModel(c.beatStepPro ? rme::mackie::Model::BeatStepPro : rme::mackie::Model::MackieControl);
+        l->surface->setName(c.name.ToStdString(wxConvUTF8));
+        l->surface->setBankSize(settings_.bankSize);
+        std::vector<std::pair<int, std::string>> submixes;
+        for (const auto& sm : seq_.submixes()) submixes.emplace_back(sm.index, sm.name);
+        l->surface->setSubmixes(std::move(submixes));
+        keep.push_back(std::move(link));
+        added = true;
+        openSurface(*l, false);
+    }
+    // The rest were removed, turned off or changed: closing them frees their ports.
+    for (auto& old : surfaces_)
+        if (old && old->midi.isOpen()) announceStatus(old->config.name + " off", false);
+    surfaces_ = std::move(keep);
+    // A new surface knows nothing of the mixer yet: have TotalMix FX send the mixer page again. (On
+    // another tab, it does so when a surface first goes to the Mixer tab.)
+    if (added && currentPage() == 1 && sock_.isOpen()) refreshPage();
+}
+
+void MainFrame::openSurface(SurfaceLink& l, bool retrying) {
+    l.midi.close();
+    l.pads.close();
+    l.retryAt = 0;
+    const wxString& name = l.config.name;
+    if (!MidiPort::available()) {
+        announceStatus("Control surfaces are only available on Windows so far", true);
+        return;
+    }
+    const bool bsp = l.config.beatStepPro;
+    // An interface may put the pads on the same port as the rest: then it is opened once.
+    l.padsOnMain = bsp && l.config.padInput == l.config.input;
+    std::string err;
+    // Nothing is sent to a BeatStep Pro: notes there could play its sequencers.
+    bool ok = l.midi.open(l.config.input.ToStdString(wxConvUTF8),
+                          bsp ? std::string() : l.config.output.ToStdString(wxConvUTF8), err);
+    if (ok && bsp && !l.config.padInput.empty() && !l.padsOnMain) {
+        ok = l.pads.open(l.config.padInput.ToStdString(wxConvUTF8), std::string(), err);
+        if (!ok) l.midi.close();  // the error names the pads' port
+    }
+    if (!ok) {
+        // Try again every few seconds: the surface may be switched on or plugged in later. The
+        // same problem is said only once.
+        l.retryAt = nowMs() + 5000;
+        if (!retrying || err != l.error) announceStatus(name + ": " + wxString::FromUTF8(err), true);
+        l.error = err;
+        return;
+    }
+    l.error.clear();
+    l.surface->refresh();
+    announceStatus(bsp ? (l.config.padInput.empty()
+                              ? name + " connected, without its pads: choose their port in TotalMix > Control Surfaces"
+                              : name + " connected")
+                   : l.config.output.empty()
+                       ? name + " connected, without a MIDI output: its faders, lights and display will not follow "
+                                "TotalMix FX"
+                       : name + " connected",
+                   false);
+}
+
+void MainFrame::showSurfaceSettings() {
+    SurfacesDialog dlg(this, settings_.surfaces);
+    if (dlg.ShowModal() != wxID_OK) return;
+    settings_.surfaces = dlg.result();
+    wxString err;
+    if (!SettingsStore::save(settings_, err)) announceStatus(err, true);
+    updateSurfaces();
+}
+
+bool MainFrame::surfaceBeginChange() {
+    if (seq_.busy()) {
+        // A fader sends many moves a second: say why nothing happens only now and then.
+        const int64_t now = nowMs();
+        if (now - surfaceRefusedAt_ >= 3000) {
+            surfaceRefusedAt_ = now;
+            ctx_.refuseChange();
+        }
+        return false;
+    }
+    // The surface works on OSC page 1. On Channel Settings, FX and Snapshots and Room EQ, TotalMix FX
+    // shows another page, so go to the Mixer tab first, as the bank keys do.
+    if (currentPage() != 1) ensureMixer();
+    return true;
+}
+
+void MainFrame::surfaceNavigate(rme::mackie::Nav where) {
+    using rme::mackie::Nav;
+    if (!surfaceBeginChange()) return;
+    int row = -1;
+    switch (where) {
+        case Nav::RowPrev:
+        case Nav::RowNext:
+            row = std::clamp(mixer_->row() + (where == Nav::RowNext ? 1 : -1), 0, 2);
+            if (row == mixer_->row()) {
+                appAnnouncer_.post("row", BusSelector::rowName(row) + (row == 0 ? " row, first" : " row, last"));
+                return;
+            }
+            break;
+        case Nav::RowInputs: row = BusSelector::Inputs; break;
+        case Nav::RowPlaybacks: row = BusSelector::Playbacks; break;
+        case Nav::RowOutputs: row = BusSelector::Outputs; break;
+        default: break;
+    }
+    if (row >= 0) {
+        mixer_->selectRow(row);
+        appAnnouncer_.post("row", BusSelector::rowName(row) + " row");
+        return;
+    }
+    const char* button = where == Nav::BankPrev      ? "bank-"
+                         : where == Nav::BankNext    ? "bank+"
+                         : where == Nav::ChannelPrev ? "track-"
+                                                     : "track+";
+    quietUntil_ = nowMs() + kQuietMs;
+    send(rme::OscMessage::withFloat(std::string("/1/") + button, 1.0f));
+    // The new channel names are announced when TotalMix FX sends them.
+}
+
+void MainFrame::surfaceRun(const rme::voice::Command& c) {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return;
+    }
+    std::string err;
+    if (!seq_.start(c, std::nullopt, currentPage(), nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    announceStatus(wxString::FromUTF8(rme::voice::describe(c)), false);
+}
+
+void MainFrame::showSurfaceHelp() {
+    wxMessageBox(
+        "Mackie Control surfaces, such as a Mackie Control Universal or a Behringer X-Touch in Mackie Control "
+        "mode, and Arturia BeatStep Pros connect to TotalMix Access. Add them, with their MIDI ports, in TotalMix > "
+        "Control Surfaces (Ctrl+Shift+M). You can use as many as you like, for example one at the desk and one in "
+        "the live room. They all control the Mixer tab's bank, row and submix: moving them from one surface moves "
+        "them for all. A surface's eight faders are the strips of that bank. Using a surface shows the Mixer tab.\n"
+        "\n"
+        "Hearing where you are:\n"
+        "  Touch a fader: its channel and level, for example AN 3, -6.0 dB.\n"
+        "  Name/Value: the submix, the row and the channels of the bank.\n"
+        "  Changes of submix, row and bank are spoken, and so are the values you change, once they settle.\n"
+        "\n"
+        "Submix, row and bank:\n"
+        "  Jog wheel: previous or next submix, on any row.\n"
+        "  Rec 1 to 8, on the Outputs row: make that output the submix.\n"
+        "  Cursor Up and Down: previous or next row.\n"
+        "  Inputs, Audio Tracks and Outputs (global view): that row.\n"
+        "  Cursor Left and Right, Bank Left and Right: previous or next bank.\n"
+        "  Channel Left and Right, Rewind and Fast Forward: move the bank by one channel.\n"
+        "\n"
+        "Strips:\n"
+        "  Faders 1 to 8: volume. On the Inputs and Playbacks rows, how much goes to the submix.\n"
+        "  V-Pots: pan. Press a V-Pot to centre it.\n"
+        "  Mute, Select: mute and select. Solo: solo, or cue on the Outputs row.\n"
+        "  Master fader: Main Out volume.\n"
+        "\n"
+        "Other buttons:\n"
+        "  F1 to F8: load snapshot 1 to 8. Undo: TotalMix FX undo.\n"
+        "  EQ: global mute. Plug-in: global solo. Stop: dim. Play: talkback. Pan: mono. Flip: speaker B.\n"
+        "  Shift, pressed twice quickly: help mode on or off. In help mode every control says what it does, and "
+        "the channel and value it would change, and changes nothing.\n"
+        "  Any other button says its name and that it is not used.\n"
+        "\n"
+        "With a MIDI output, the motor faders, the button lights and the display follow TotalMix FX.\n"
+        "\n"
+        "Arturia BeatStep Pro (Surface type in TotalMix > Control Surfaces, Add or Edit):\n"
+        "  Use it in Control Mode with KNOBS pressed. In the sequencer modes it works as normal and changes "
+        "nothing in TotalMix FX. Its transport buttons are not used.\n"
+        "  Bottom knobs 1 to 8: volume. Each click changes it a little, more when turned fast, so it never jumps. "
+        "The first turn of a knob only says its channel and level.\n"
+        "  Top knobs: pan. The first turn of a knob only says its channel and pan.\n"
+        "  Step buttons: odd ones solo (or cue on the Outputs row), even ones mute. Steps 1 and 2 are channel 1, "
+        "steps 3 and 4 channel 2, and so on.\n"
+        "  Bottom row of pads, from the left (with pad 8 held, in brackets):\n"
+        "    Pads 1 and 2: previous and next bank (previous and next row).\n"
+        "    Pads 3 and 4: previous and next submix (say the submix; say the row and the channels).\n"
+        "    Pad 5: dim (talkback). Pad 6: mono (speaker B). Pad 7: global mute (global solo).\n"
+        "    Pad 8 on its own: the submix, the row and the channels. Pressed twice quickly: help mode on or off.\n"
+        "  Top row of pads, once given control changes 102 to 109 in MIDI Control Center (the README says how); "
+        "with pad 8 held, load snapshot 1 to 8:\n"
+        "    Pads 9, 10 and 11: Inputs, Playbacks and Outputs row.\n"
+        "    Pads 12 and 13: move the bank back or on by one channel. Pad 14: TotalMix FX undo.\n"
+        "    Pads 15 and 16: Main out volume down or up by 1 dB.\n"
+        "  Turning a knob in Control Mode without KNOBS says that the knobs are not in Mackie mode; the next turn "
+        "with KNOBS says Mackie mode on. This needs the Pads MIDI input.",
+        "Control Surface", wxOK | wxICON_INFORMATION, this);
 }

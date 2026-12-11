@@ -71,7 +71,7 @@ public static class A11yAudit {
 "@
 
 $p = Get-Process $ProcName -ErrorAction Stop | Select-Object -First 1
-$interactive = '^(Button|ComboBox|Edit|msctls_trackbar32|SysListView32|msctls_progress32|RICHEDIT50W)$'
+$interactive = '^(Button|ComboBox|Edit|ListBox|msctls_trackbar32|SysListView32|msctls_progress32|RICHEDIT50W)$'
 $total = 0; $byClass = @{}; $msaaMissing = @(); $uiaMissing = @()
 foreach ($h in [A11yAudit]::All([uint32]$p.Id)) {
     $cls = [A11yAudit]::Cls($h)
