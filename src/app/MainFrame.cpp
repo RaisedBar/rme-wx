@@ -1716,6 +1716,6 @@ void MainFrame::showSurfaceHelp() {
         "    Pads 12 and 13: move the bank back or on by one channel. Pad 14: TotalMix FX undo.\n"
         "    Pads 15 and 16: Main out volume down or up by 1 dB.\n"
         "  Turning a knob in Control Mode without KNOBS says that the knobs are not in Mackie mode; the next turn "
-        "with KNOBS says Mackie mode on. This needs the pads input.",
+        "with KNOBS says Mackie mode on. This needs the Pads MIDI input.",
         "Control Surface", wxOK | wxICON_INFORMATION, this);
 }

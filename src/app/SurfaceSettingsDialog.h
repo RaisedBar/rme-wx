@@ -19,7 +19,7 @@ public:
 
 private:
     bool beatStepPro() const;
-    void onModel();  // enables the ports the surface uses and says how to set it up
+    void onModel();  // says how to set up the chosen kind of surface
     void onOk(wxCommandEvent& e);
 
     std::vector<wxString> otherNames_;

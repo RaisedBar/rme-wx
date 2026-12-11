@@ -170,7 +170,8 @@ once Voice > Learn Channel Names has run.
   - **And a script for the faders.** On Up / Down Arrow, JAWS speaks a slider from what it saw
     last, so it said the value from before the key press. The app moves its sliders silently on
     those keys and announces the new value itself. `TotalMixAccess.jsb` (compiled from
-    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value, and makes JAWSKey+Q
+    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value. It also makes each new
+    announcement from the app cut off the one before, instead of waiting for it, and makes JAWSKey+Q
     say that the TotalMix Access scripts are loaded. Copy both to the same folder. If you already
     have scripts for TotalMix Access, add the functions in
     `TotalMixAccess.jss` to yours and compile them with the JAWS Script Manager.
@@ -398,7 +399,7 @@ Not tested yet with a real Mackie Control Universal or X-Touch, or with TotalMix
 
 Choose Arturia BeatStep Pro as the surface type in TotalMix > Control Surfaces (Add or Edit), then choose its two
 ports; the choices are saved. The MIDI input is the port its knobs and step buttons send Mackie Control
-on, and the pads input the port its pads send on. The BeatStep Pro sends Mackie Control only over USB,
+on, and the Pads MIDI input the port its pads send on. The BeatStep Pro sends Mackie Control only over USB,
 never from its MIDI out socket, so connect it by USB: to the computer, where its ports are MIDIIN2
 (Arturia BeatStep Pro) and Arturia BeatStep Pro, or to a MIDI interface with a USB host port, which may
 name them differently. If both kinds of message arrive on one port, choose it for both; then only notes
@@ -431,7 +432,7 @@ the sequencers work as normal. Its transport buttons are never used: they start 
   and then 63 or 65, which Mackie Control never sends), the app says "the knobs are not in Mackie mode.
   In Control Mode, press KNOBS", with the surface's name, at most every 5 seconds. The next knob turn
   in Mackie mode starts with "Mackie mode on". Leaving Control Mode for a sequencer can't be noticed,
-  but the sequencers change nothing in TotalMix FX. This needs the pads input.
+  but the sequencers change nothing in TotalMix FX. This needs the Pads MIDI input.
 
 #### Setting up the top row of pads
 

@@ -59,8 +59,9 @@ and the page switch.
 - Trying things without an RME interface: run `tools/fake-totalmix.py` (UDP 7002 in, 9001 out) and give the app
   settings with the `<Layout>` that `fake-totalmix.py --layout` prints, or it tries to learn submix names on
   pages the fake lacks. Back up and restore the user's settings.xml around such a session.
-- Not yet tested (as of 10 December 2026): the BeatStep Pros on the USB host ports of the user's MIDI interface
-  (how it names their two ports), the top-row pads after the user reconfigures them, and any surface with
+- On the user's mioXL USB host port (checked 11 December 2026), a BeatStep Pro's Mackie Control (knob pitch bend)
+  comes on "2- BeatStep 2" and its pads on "2- BeatStep 1": two separate ports, not merged.
+- Not yet tested (as of 10 December 2026): the top-row pads after the user reconfigures them, and any surface with
   the real TotalMix FX.
 
 ## Building

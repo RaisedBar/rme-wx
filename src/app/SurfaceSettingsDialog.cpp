@@ -92,7 +92,7 @@ SurfaceSettingsDialog::SurfaceSettingsDialog(wxWindow* parent, const wxString& t
 
     pads_ = new wxChoice(this, wxID_ANY);
     fillPorts(pads_, padNames_, MidiPort::inputs(), s.padInput, "None");
-    add("&Pads input:", pads_,
+    add("&Pads MIDI input:", pads_,
         "BeatStep Pro only: the port its pads send on. Over USB, its first port (Arturia BeatStep Pro). It may be "
         "the same as the MIDI input. None: the pads are not used.");
 
@@ -137,9 +137,9 @@ void SurfaceSettingsDialog::onOk(wxCommandEvent& e) {
 bool SurfaceSettingsDialog::beatStepPro() const { return model_->GetSelection() == 1; }
 
 void SurfaceSettingsDialog::onModel() {
+    // The output and the pads input stay enabled, so that Tab reaches both: Windows skips disabled controls.
+    // result() ignores the one the surface does not use.
     const bool bsp = beatStepPro();
-    output_->Enable(!bsp);
-    pads_->Enable(bsp);
     note_->SetLabel(bsp ? kBeatStepNote : kMackieNote);
     note_->Wrap(FromDIP(460));
     a11y::setDescription(model_, bsp ? kBeatStepNote : kMackieNote);
@@ -167,9 +167,7 @@ SurfaceSettings SurfaceSettingsDialog::result() const {
 SurfacesDialog::SurfacesDialog(wxWindow* parent, std::vector<SurfaceSettings> surfaces)
     : wxDialog(parent, wxID_ANY, "Control Surfaces"), surfaces_(std::move(surfaces)) {
     auto* label = new wxStaticText(this, wxID_ANY, "&Surfaces:");
-    // wxWANTS_CHARS: Enter edits the surface instead of closing the dialog.
-    list_ = new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(520, 160)), 0, nullptr,
-                          wxLB_SINGLE | wxWANTS_CHARS);
+    list_ = new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(520, 160)), 0, nullptr, wxLB_SINGLE);
     const wxString listHelp =
         "Every surface here controls the Mixer tab's bank, so you can mix from whichever is nearest. Enter edits the "
         "selected surface, Delete removes it.";
@@ -204,10 +202,14 @@ SurfacesDialog::SurfacesDialog(wxWindow* parent, std::vector<SurfaceSettings> su
     remove_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { removeSelected(); });
     list_->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) { editSelected(); });
     list_->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { fill(list_->GetSelection()); });
-    list_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& e) {
-        if (e.GetKeyCode() == WXK_RETURN || e.GetKeyCode() == WXK_NUMPAD_ENTER)
+    // Enter edits the selected surface instead of closing the dialog, and Delete removes it. This is done
+    // here rather than with wxWANTS_CHARS on the list, which would also keep Tab in the list.
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& e) {
+        const int key = e.GetKeyCode();
+        const bool plain = !e.HasAnyModifiers();
+        if (FindFocus() == list_ && plain && (key == WXK_RETURN || key == WXK_NUMPAD_ENTER))
             editSelected();
-        else if (e.GetKeyCode() == WXK_DELETE)
+        else if (FindFocus() == list_ && plain && (key == WXK_DELETE || key == WXK_NUMPAD_DELETE))
             removeSelected();
         else
             e.Skip();
