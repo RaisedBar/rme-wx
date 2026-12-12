@@ -1,7 +1,7 @@
-# Builds portable Windows and macOS releases of TotalMix Access.
+# Builds Windows (installer and portable zip) and macOS releases of TotalMix Access.
 #
-#   Push a tag v*  -> builds both platforms and publishes a GitHub release with the zips.
-#   Manual run     -> builds both platforms and keeps the zips as workflow artifacts.
+#   Push a tag v*  -> builds both platforms and publishes a GitHub release with them.
+#   Manual run     -> builds both platforms and keeps them as workflow artifacts.
 #
 # wxWidgets comes from vcpkg in classic mode (as on the development machine), with static
 # triplets so the app needs no extra DLLs or dylibs. vcpkg's binary cache is kept between runs.
@@ -62,13 +62,19 @@ jobs:
           version=$(sed -nE 's/^project\(TotalMixAccess VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
           dir="TotalMixAccess-$version-windows-x64"
           mkdir "$dir"
-          cp build/win/Release/TotalMixAccess.exe README.md LICENSE jaws/TotalMixAccess.jcf jaws/TotalMixAccess.jkm jaws/TotalMixAccess.jss jaws/TotalMixAccess.jsb "$dir/"
+          cp build/win/Release/TotalMixAccess.exe build/win/Release/nvdaControllerClient.dll README.md LICENSE jaws/TotalMixAccess.jcf jaws/TotalMixAccess.jkm jaws/TotalMixAccess.jss jaws/TotalMixAccess.jsb "$dir/"
+          cp third_party/nvda-controller-client/license.txt "$dir/nvdaControllerClient license.txt"
           7z a "$dir.zip" "$dir"
+
+      - name: Installer
+        run: tools/make-installer.ps1 -BinDir build/win/Release -OutputDir .
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: TotalMixAccess-*-windows-x64.zip
+          path: |
+            TotalMixAccess-*-windows-x64.zip
+            TotalMixAccess-*-setup.exe
 
   macos:
     runs-on: macos-15
@@ -143,15 +149,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'EOF'
-          Portable builds of TotalMix Access, an accessible OSC remote for RME TotalMix FX. No installer: unzip and run.
+          TotalMix Access, an accessible OSC remote for RME TotalMix FX.
 
-          **Windows (x64):** unzip and run `TotalMixAccess.exe`. Settings are saved in `%APPDATA%\TotalMixAccess\settings.xml`.
+          **Windows 10 or 11 (x64):** run `TotalMixAccess-<version>-setup.exe`. It installs for you alone without asking for administrator rights (or for all users, if you choose), adds a Start menu shortcut, and can copy the JAWS settings and scripts into your JAWS settings folders. Or unzip the portable `windows-x64.zip` and run `TotalMixAccess.exe`, keeping `nvdaControllerClient.dll` next to it so NVDA can speak while the app is in the background. Settings are saved in `%APPDATA%\TotalMixAccess\settings.xml`.
 
-          **JAWS users:** copy `TotalMixAccess.jcf` into your JAWS settings folder (see the README), or JAWS reads the faders as percentages instead of dB. Copy `TotalMixAccess.jkm` there too, or JAWS reads a word each time Ctrl+Left or Ctrl+Right changes the bank, and `TotalMixAccess.jss` and `TotalMixAccess.jsb`, or JAWS says the previous value when an arrow key moves a fader.
+          **JAWS users of the portable zip:** copy `TotalMixAccess.jcf` into your JAWS settings folder (see the README), or JAWS reads the faders as percentages instead of dB. Copy `TotalMixAccess.jkm` there too, or JAWS reads a word each time Ctrl+Left or Ctrl+Right changes the bank, and `TotalMixAccess.jss` and `TotalMixAccess.jsb`, or JAWS says the previous value when an arrow key moves a fader.
 
           **macOS 11 or later (Apple silicon and Intel):** unzip and move `TotalMix Access.app` wherever you like. The app is not notarized, so the first time, Control-click it and choose Open, or run `xattr -dr com.apple.quarantine "TotalMix Access.app"`.
 
           See the README in each zip for setting up OSC in TotalMix FX.
           EOF
-          gh release create "$GITHUB_REF_NAME" TotalMixAccess-*.zip \
+          gh release create "$GITHUB_REF_NAME" TotalMixAccess-*.zip TotalMixAccess-*-setup.exe \
             --repo "$GITHUB_REPOSITORY" --title "TotalMix Access ${GITHUB_REF_NAME#v}" --notes-file notes.md

@@ -12,6 +12,22 @@ The structure follows the 3rd Wave / Prophet '08 editors (`..\3wx`, `..\p8wx`): 
 same accessibility layer (`Accessibility.h`, UIA announcements, `ChangeAnnouncer`), `settings.xml` and the
 same audit script.
 
+## Installing (Windows)
+
+Run `TotalMixAccess-<version>-setup.exe` (Windows 10 or 11, 64-bit). It uses the standard Windows
+setup wizard. By default it installs for you alone, in your own programs folder, without asking for
+administrator rights; its first page offers installing for all users instead. It adds TotalMix Access to
+the Start menu, and on request to the desktop.
+
+If JAWS is installed, the wizard offers to copy the JAWS settings and scripts (see Accessibility below)
+into the settings folder of every JAWS version and language you have. A file already there is kept,
+because it may hold your own changes; the wizard then says which files it kept, and the new ones are in
+the `jaws` folder of the program folder. NVDA needs nothing extra: the installer includes NV Access's
+controller client, which lets NVDA speak while the app is in the background.
+
+Installing a newer version closes TotalMix Access if it is running and starts it again afterwards. Your
+settings in `%APPDATA%\TotalMixAccess` are kept, also when you uninstall it from Settings > Apps.
+
 ## Building (Windows, Visual Studio 2022)
 
 wxWidgets comes from vcpkg in classic mode, installed into this project's own folder,
@@ -45,6 +61,11 @@ bin\x64\Release\TotalMixTests.exe
 ```
 
 Output goes to `bin\x64\<Configuration>\`. vcpkg copies the wxWidgets DLLs next to the exe.
+
+To build the installer, install Inno Setup 6 (`winget install JRSoftware.InnoSetup`), build `Release|x64`,
+then run `tools\make-installer.ps1`. It writes `bin\installer\TotalMixAccess-<version>-setup.exe`, taking
+the version from `CMakeLists.txt`. `-BinDir` picks another build folder; the installer script,
+`installer\TotalMixAccess.iss`, takes the DLLs of a vcpkg dynamic build and works with a static one too.
 
 CMake also works (`cmake --preset windows-vs2022`, or `macos-xcode` on a Mac). Set `VCPKG_ROOT` first. The
 presets turn vcpkg manifest mode off.
@@ -174,8 +195,9 @@ once Voice > Learn Channel Names has run.
   the context, and names are just the parameter ("Band 1 gain").
 - A slider's accessible value is text, not a position: "-5.5 dB", "L20", "Bell", "1.25 kHz".
   - **JAWS needs a settings file to read this text.** JAWS reads Windows sliders itself and speaks
-    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (next to the
-    program in the Windows zip, and in the `jaws` folder of the source) tells JAWS to use the app's
+    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (the installer can
+    copy it for you; it is also next to the program in the Windows zip, and in the `jaws` folder of the
+    source) tells JAWS to use the app's
     text for sliders in TotalMix Access only. Copy it to your JAWS user settings folder, for example
     `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, using your JAWS version and language. If
     a `TotalMixAccess.jcf` is already there, add its two lines to that file instead. Then switch away
