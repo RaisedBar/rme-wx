@@ -220,6 +220,9 @@ once Voice > Learn Channel Names has run.
   each channel. It then puts the row, bank and page back, speaks a summary and opens a report: the
   channels above the level, loudest first, then any channel without level data, then every channel
   checked. The report is plain text and can be copied. Changing the page cancels the check.
+  Some interfaces, such as the Fireface UFX+, send level meters only as meter positions with no dB
+  values. Then any channel whose meter moves at all counts as noisy, and the report and Speak Levels
+  (Ctrl+Shift+L) give its level as a percentage of the meter.
 - Mixer > Check for Clipping finds channels whose level meter reaches the top (full scale) and says
   where the level comes from. Play the music that clips, ideally a loop or a held chord, and keep
   playing until the report opens. Choose how long to listen to each bank (default 5 seconds).

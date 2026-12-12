@@ -1357,10 +1357,16 @@ void CommandSequencer::recordNoise(int bus) {
         r.bus = static_cast<Bus>(bus);
         r.name = bank[k];
         for (const char* side : {"Left", "Right"}) {
-            const auto it = noisePeaks_.find("/1/level" + std::to_string(k + 1) + side + "Val");
-            if (it == noisePeaks_.end()) continue;
-            r.heard = true;
-            r.peakDb = std::max(r.peakDb, it->second);
+            const std::string meter = "/1/level" + std::to_string(k + 1) + side;
+            if (const auto it = noisePeaks_.find(meter + "Val"); it != noisePeaks_.end()) {
+                r.heard = r.hasDb = true;
+                r.peakDb = std::max(r.peakDb, it->second);
+            }
+            // TotalMix FX may send the meter only as a number from 0 to 1 (measured on a UFX+).
+            if (const auto it = clipPeaks_.find(meter); it != clipPeaks_.end()) {
+                r.heard = true;
+                r.meterPeak = std::max(r.meterPeak, it->second);
+            }
         }
         const auto same = std::find_if(noiseScanned_.begin(), noiseScanned_.end(), [&](const NoiseReading& o) {
             return o.bus == r.bus && o.name == r.name;
@@ -1369,7 +1375,9 @@ void CommandSequencer::recordNoise(int bus) {
             noiseScanned_.push_back(r);
         } else if (r.heard) {
             same->heard = true;
+            same->hasDb = same->hasDb || r.hasDb;
             same->peakDb = std::max(same->peakDb, r.peakDb);
+            same->meterPeak = std::max(same->meterPeak, r.meterPeak);
         }
     }
 }
@@ -1385,11 +1393,33 @@ std::string rowWord(Bus b) {
     }
 }
 
-std::string levelText(double db) {
-    if (db <= CommandSequencer::kSilentDb) return "silent";
-    char b[32];
-    std::snprintf(b, sizeof b, "%.1f dB", db);
-    return b;
+std::string levelText(const Reading& r) {
+    if (r.hasDb) {
+        if (r.peakDb <= CommandSequencer::kSilentDb) return "silent";
+        char b[32];
+        std::snprintf(b, sizeof b, "%.1f dB", r.peakDb);
+        return b;
+    }
+    if (r.meterPeak <= 0.0f) return "silent";
+    return clip::percent(r.meterPeak) + " of the meter";
+}
+
+// A channel counts as noisy above the threshold when its level came in dB, and when only meter
+// numbers came (whose dB scale is not known), as soon as the meter moves above zero.
+bool noisy(const Reading& r, int thresholdDb) {
+    return r.hasDb ? r.peakDb > thresholdDb : r.meterPeak > 0.0f;
+}
+
+// Channels with dB levels sort before those with meter numbers only; each group loudest first.
+bool louder(const Reading& a, const Reading& b) {
+    if (a.hasDb != b.hasDb) return a.hasDb;
+    return a.hasDb ? a.peakDb > b.peakDb : a.meterPeak > b.meterPeak;
+}
+
+bool anyMeterOnly(const std::vector<Reading>& readings) {
+    for (const auto& r : readings)
+        if (r.heard && !r.hasDb) return true;
+    return false;
 }
 
 std::string channels(size_t n) { return std::to_string(n) + (n == 1 ? " channel" : " channels"); }
@@ -1398,8 +1428,8 @@ std::string channels(size_t n) { return std::to_string(n) + (n == 1 ? " channel"
 std::vector<Reading> loudestFirst(const std::vector<Reading>& readings, int thresholdDb, bool above) {
     std::vector<Reading> out;
     for (const auto& r : readings)
-        if (r.heard && (!above || r.peakDb > thresholdDb)) out.push_back(r);
-    std::stable_sort(out.begin(), out.end(), [](const Reading& a, const Reading& b) { return a.peakDb > b.peakDb; });
+        if (r.heard && (!above || noisy(r, thresholdDb))) out.push_back(r);
+    std::stable_sort(out.begin(), out.end(), louder);
     return out;
 }
 }  // namespace
@@ -1407,21 +1437,27 @@ std::vector<Reading> loudestFirst(const std::vector<Reading>& readings, int thre
 std::string noiseSummary(const std::vector<Reading>& readings, int thresholdDb) {
     const std::string limit = std::to_string(thresholdDb) + " dB";
     const auto loud = loudestFirst(readings, thresholdDb, true);
-    if (loud.empty()) return "No channel is louder than " + limit;
-    return channels(loud.size()) + " louder than " + limit + ". Loudest: " + rowWord(loud.front().bus) + " " +
-           loud.front().name + ", " + levelText(loud.front().peakDb);
+    const std::string what = anyMeterOnly(readings) ? "noisy" : "louder than " + limit;
+    if (loud.empty()) return "No channel is " + what;
+    return channels(loud.size()) + " " + what + ". Loudest: " + rowWord(loud.front().bus) + " " + loud.front().name +
+           ", " + levelText(loud.front());
 }
 
 std::string noiseReport(const std::vector<Reading>& readings, int thresholdDb) {
     const std::string limit = std::to_string(thresholdDb) + " dB";
-    std::string out = "Noise check: channels louder than " + limit + " while nothing was playing.\n\n";
+    const bool meterOnly = anyMeterOnly(readings);
+    const std::string what = meterOnly ? "noisy" : "louder than " + limit;
+    std::string out = "Noise check: channels louder than " + limit + " while nothing was playing.\n";
+    if (meterOnly)
+        out += "TotalMix FX sent some levels only as meter positions, with no dB values. Those channels count as "
+               "noisy when their meter moved at all, and their level is given as a percentage of the meter.\n";
+    out += "\n";
     const auto loud = loudestFirst(readings, thresholdDb, true);
     if (loud.empty()) {
-        out += "No channel is louder than " + limit + ".\n";
+        out += "No channel is " + what + ".\n";
     } else {
-        out += channels(loud.size()) + (loud.size() == 1 ? " is" : " are") + " louder than " + limit +
-               ", loudest first:\n";
-        for (const auto& r : loud) out += rowWord(r.bus) + " " + r.name + ": " + levelText(r.peakDb) + "\n";
+        out += channels(loud.size()) + (loud.size() == 1 ? " is " : " are ") + what + ", loudest first:\n";
+        for (const auto& r : loud) out += rowWord(r.bus) + " " + r.name + ": " + levelText(r) + "\n";
     }
     std::vector<Reading> unheard;
     for (const auto& r : readings)
@@ -1433,7 +1469,7 @@ std::string noiseReport(const std::vector<Reading>& readings, int thresholdDb) {
     const auto all = loudestFirst(readings, thresholdDb, false);
     if (!all.empty()) {
         out += "\nAll " + channels(all.size()) + " with level data, loudest first:\n";
-        for (const auto& r : all) out += rowWord(r.bus) + " " + r.name + ": " + levelText(r.peakDb) + "\n";
+        for (const auto& r : all) out += rowWord(r.bus) + " " + r.name + ": " + levelText(r) + "\n";
     }
     return out;
 }
@@ -1449,15 +1485,16 @@ void CommandSequencer::onReceive(const OscMessage& m) {
         r.number = m.number();
     }
     if (m.hasString()) r.text = m.text();
-    if (noiseListening_ && meterScan_ == MeterScan::Clip && m.hasNumber() && m.address.rfind("/1/level", 0) == 0 &&
+    if (noiseListening_ && m.hasNumber() && m.address.rfind("/1/level", 0) == 0 &&
         m.address.compare(m.address.size() - 3, 3, "Val") != 0) {
         const float v = m.number();
         float& peak = clipPeaks_[m.address];
         peak = std::max(peak, v);
-        if (v >= clip::kTopOfMeter) {
-            if (clipAtTop_.insert(m.address).second) ++clipCounts_[m.address];  // each time it gets there
-        } else {
-            clipAtTop_.erase(m.address);
+        if (meterScan_ == MeterScan::Clip) {  // count each time it gets to the top
+            if (v < clip::kTopOfMeter)
+                clipAtTop_.erase(m.address);
+            else if (clipAtTop_.insert(m.address).second)
+                ++clipCounts_[m.address];
         }
     }
     if (noiseListening_ && meterScan_ == MeterScan::Noise && m.hasString() && m.address.rfind("/1/level", 0) == 0 &&

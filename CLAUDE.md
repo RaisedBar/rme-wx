@@ -76,7 +76,8 @@ and the page switch.
 - TotalMix FX sends level meters only as numbers 0 to 1 (`/1/level3Left`), never with a `Val` display string,
   even while values move. A channel at full scale reads exactly 1.0; below that the values come in steps of
   about 0.024. The dB scale is not known, so the clipping check gives percentages of the meter. The noise
-  check and Ctrl+Shift+L still read only the `Val` strings, so they probably get no meter data: not yet fixed.
+  check and Ctrl+Shift+L use the `Val` strings when they come and the meter numbers otherwise: then any meter
+  movement counts as noise and levels are given as a percentage of the meter (fixed 12 December 2026).
 - `src/core/ClipCheck.h` holds the clipping report, the live warning (`LiveWatch`) and the distortion test's
   plan and diagnosis; `CommandSequencer::startClipScan` and `startDistortionTest` drive TotalMix FX. On page 1
   the Inputs and Playbacks faders are the levels sent to the selected submix; the Outputs faders are the

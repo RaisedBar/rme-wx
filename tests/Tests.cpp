@@ -902,6 +902,30 @@ static void testSequencer() {
         CHECK(rep.find("All 13 channels with level data, loudest first:\nInput AN 3: -61.5 dB\n") != std::string::npos);
         CHECK(rep.find("Playback PB 2: -100.0 dB\nInput AN 1/2: silent\n") != std::string::npos);
     }
+    {  // Noise scan with meters only as numbers, as a Fireface UFX+ sends them: any movement is noise.
+        SeqHarness h;
+        setup(h);
+        for (int c = 0; c < 10; ++c) h.tm.level[0][c] = 0.0f;
+        h.tm.level[0][2] = 0.07f;  // AN 3
+        h.tm.level[1][1] = 0.3f;   // PB 2
+        h.tm.level[1][0] = h.tm.level[1][2] = 0.0f;
+        h.tm.level[2][0] = 0.0f;   // Main; Phones sends no meter
+        CHECK(h.seq.startNoiseScan(1, 1000, h.now, err));
+        const auto f = h.run(120000);
+        CHECK(f && f->ok);
+        const auto& r = h.seq.noiseReadings();
+        const CommandSequencer::NoiseReading* an3 = nullptr;
+        for (const auto& x : r)
+            if (x.bus == Bus::Input && x.name == "AN 3") an3 = &x;
+        CHECK(an3 && an3->heard && !an3->hasDb && near(an3->meterPeak, 0.07));
+        CHECK(noiseSummary(r, -80) == "2 channels noisy. Loudest: Playback PB 2, 30% of the meter");
+        const std::string rep = noiseReport(r, -80);
+        CHECK(rep.find("with no dB values") != std::string::npos);
+        CHECK(rep.find("2 channels are noisy, loudest first:\nPlayback PB 2: 30% of the meter\nInput AN 3: 7% of the meter\n") !=
+              std::string::npos);
+        CHECK(rep.find("Input AN 1/2: silent\n") != std::string::npos);
+        CHECK(rep.find("could not be checked:\nOutput Phones\n") != std::string::npos);
+    }
     {  // Submix scan with no reply: fails and keeps the old list.
         SeqHarness h;
         setup(h, false);

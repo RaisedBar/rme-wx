@@ -1,5 +1,7 @@
 #include "ParamControls.h"
 
+#include "ClipCheck.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -260,7 +262,12 @@ wxString ParamControl::displayText() const {
     if (check_) return check_->GetValue() ? "on" : "off";
     if (toggle_) return toggle_->GetValue() ? "on" : "off";
     if (text_) return text_->GetValue();
-    if (def_.kind == Kind::Level) return valText_.empty() ? wxString("no data") : valDisplay();
+    if (def_.kind == Kind::Level) {
+        if (!valText_.empty()) return valDisplay();
+        // TotalMix FX may send meters only as numbers from 0 to 1, whose dB scale is not known.
+        if (!haveValue_) return "no data";
+        return value_ <= 0.0f ? wxString("silent") : wxString::FromUTF8(rme::clip::percent(value_) + " of the meter");
+    }
     if (slider_ || spin_) {
         // When a key moves the slider, a screen reader asks for the value before wxEVT_SLIDER
         // arrives, so TotalMix's text can belong to the old position. Where the local scale is

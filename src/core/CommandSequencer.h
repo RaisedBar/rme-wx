@@ -66,7 +66,9 @@ public:
         Bus bus = Bus::Input;
         std::string name;
         bool heard = false;         // level meter data arrived for the channel
-        double peakDb = kSilentDb;  // the highest level seen, left or right
+        bool hasDb = false;         // TotalMix FX sent the level as text in dB
+        double peakDb = kSilentDb;  // the highest level seen in dB, left or right
+        float meterPeak = -1.0f;    // the highest meter number seen, 0 to 1; -1 if none came
     };
     // The channels the last noise scan listened to, in row and strip order.
     const std::vector<NoiseReading>& noiseReadings() const { return noise_; }
