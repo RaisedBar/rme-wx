@@ -70,3 +70,7 @@ and the page switch.
   after every relink, so the app fails with 0xC0000135. This machine's vcpkg (`C:\Users\tim\vcpkg`) has
   cc68f7fe81 cherry-picked as 449e1b1ef9 (10 December 2026). If the exe will not start after a build, check
   that `bin\x64\Debug` holds the wx DLLs.
+
+## F1 help and focus (2026-12-22)
+
+F1 help was not read by JAWS: the dialog focused the web view's outer window before its page had loaded, and the later SetFocus did nothing, so focus never entered the page. The page-loaded handler in src/app/ContextHelp.cpp now passes the focus on, and the web view is named after the help topic. The same fix was confirmed with JAWS in another program. In this app it is still to be checked with a screen reader.

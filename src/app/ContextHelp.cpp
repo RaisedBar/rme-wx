@@ -188,7 +188,21 @@ bool addWebView(wxDialog& dlg, wxSizer* sizer, const wxString& html, bool shortc
             dlg.EndModal(wxID_MORE);
     });
     // Put the keyboard (and the screen reader) in the page once it is shown.
-    web->Bind(wxEVT_WEBVIEW_LOADED, [web](wxWebViewEvent&) { web->SetFocus(); });
+    web->SetLabel(dlg.GetTitle());  // otherwise screen readers say "wxWebView"
+    web->Bind(wxEVT_WEBVIEW_LOADED, [web](wxWebViewEvent&) {
+#ifdef __WXMSW__
+        // The dialog has usually focused the web view's outer window before the page was there.
+        // SetFocus would then do nothing, and the page would never get the focus (or be read):
+        // wxWebView only passes the focus on to the page when it receives this event.
+        if (wxWindow::FindFocus() == web) {
+            wxFocusEvent e(wxEVT_SET_FOCUS, web->GetId());
+            e.SetEventObject(web);
+            web->ProcessWindowEvent(e);
+            return;
+        }
+#endif
+        web->SetFocus();
+    });
     web->SetPage(html, wxString());
     sizer->Add(web, 1, wxEXPAND | wxALL, dlg.FromDIP(8));
     return true;
