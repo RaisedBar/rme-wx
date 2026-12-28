@@ -1,9 +1,12 @@
 #include "ContextHelp.h"
 
+#include <wx/app.h>
 #include <wx/bookctrl.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
+#include <wx/filename.h>
 #include <wx/sizer.h>
+#include <wx/stdpaths.h>
 #include <wx/textctrl.h>
 #include <wx/webview.h>
 
@@ -173,9 +176,18 @@ bool addWebView(wxDialog& dlg, wxSizer* sizer, const wxString& html, bool shortc
     if (wxWebView::IsBackendAvailable(wxWebViewBackendEdge)) backend = wxWebViewBackendEdge;
 #endif
     if (!wxWebView::IsBackendAvailable(backend)) return false;
-    wxWebView* web = wxWebView::New(&dlg, wxID_ANY, wxString(), wxDefaultPosition, dlg.FromDIP(wxSize(660, 460)),
-                                    backend);
+    wxWebViewConfiguration config = wxWebView::NewConfiguration(backend);
+#ifdef __WXMSW__
+    // Edge keeps a cache, by default in the user's profile. The program is portable, so it goes
+    // with the temporary files.
+    config.SetDataPath(wxFileName(wxStandardPaths::Get().GetTempDir(), wxTheApp->GetAppName() + " help").GetFullPath());
+#endif
+    wxWebView* web = wxWebView::New(config);
     if (!web) return false;
+    if (!web->Create(&dlg, wxID_ANY, wxString(), wxDefaultPosition, dlg.FromDIP(wxSize(660, 460)))) {
+        web->Destroy();
+        return false;
+    }
     web->EnableContextMenu(false);
     web->EnableAccessToDevTools(false);
     web->Bind(wxEVT_WEBVIEW_NAVIGATING, [&dlg, shortcuts](wxWebViewEvent& e) {

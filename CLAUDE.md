@@ -74,3 +74,9 @@ and the page switch.
 ## F1 help and focus (2026-12-22)
 
 F1 help was not read by JAWS: the dialog focused the web view's outer window before its page had loaded, and the later SetFocus did nothing, so focus never entered the page. The page-loaded handler in src/app/ContextHelp.cpp now passes the focus on, and the web view is named after the help topic. The same fix was confirmed with JAWS in another program. In this app it is still to be checked with a screen reader.
+
+## The help's cache folder (2026-12-28)
+
+- The web view that shows the F1 help keeps a cache on Windows. addWebView in src/app/ContextHelp.cpp puts it in the temporary
+  folder (`%TEMP%\<program name> help`), because the program is portable. Before, it was `%LOCALAPPDATA%\<program name>`.
+  The cache can be deleted at any time while the program is closed.
