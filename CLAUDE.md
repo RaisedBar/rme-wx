@@ -80,3 +80,11 @@ F1 help was not read by JAWS: the dialog focused the web view's outer window bef
 - The web view that shows the F1 help keeps a cache on Windows. addWebView in src/app/ContextHelp.cpp puts it in the temporary
   folder (`%TEMP%\<program name> help`), because the program is portable. Before, it was `%LOCALAPPDATA%\<program name>`.
   The cache can be deleted at any time while the program is closed.
+
+## What a screen reader says when the F1 help opens (2026-12-28)
+
+- The first h1 heading has the focus. It gets it as the page opens and again half a second later, as a screen reader that is
+  still loading the page misses the first one. The script in `pageHtml` does this; a key or click in between cancels it.
+- The window is just called "Help", and the web view and the page have no title of their own. They all used to have the
+  topic as their title, and JAWS read it several times before the heading. Don't give them titles again.
+- Confirmed with JAWS in another program with the same code; not yet heard in this one.
