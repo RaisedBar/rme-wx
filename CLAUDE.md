@@ -101,3 +101,21 @@ screen, UAC). On macOS, `Accessibility_mac.mm` asks VoiceOver through AppleScrip
 `Info.plist.in` has `NSAppleEventsUsageDescription`. The user chose to have everything spoken in the background (View >
 Speak in the Background, on by default). Not yet heard working with JAWS or NVDA, and the macOS code has never been
 compiled (no Mac here).
+
+## F1 help and focus (2026-12-22)
+
+F1 help was not read by JAWS: the dialog focused the web view's outer window before its page had loaded, and the later SetFocus did nothing, so focus never entered the page. The page-loaded handler in src/app/ContextHelp.cpp now passes the focus on, and the web view is named after the help topic. The same fix was confirmed with JAWS in another program. In this app it is still to be checked with a screen reader.
+
+## The help's cache folder (2026-12-28)
+
+- The web view that shows the F1 help keeps a cache on Windows. addWebView in src/app/ContextHelp.cpp puts it in the temporary
+  folder (`%TEMP%\<program name> help`), because the program is portable. Before, it was `%LOCALAPPDATA%\<program name>`.
+  The cache can be deleted at any time while the program is closed.
+
+## What a screen reader says when the F1 help opens (2026-12-28)
+
+- The first h1 heading has the focus. It gets it as the page opens and again half a second later, as a screen reader that is
+  still loading the page misses the first one. The script in `pageHtml` does this; a key or click in between cancels it.
+- The window is just called "Help", and the web view and the page have no title of their own. They all used to have the
+  topic as their title, and JAWS read it several times before the heading. Don't give them titles again.
+- Confirmed with JAWS in another program with the same code; not yet heard in this one.

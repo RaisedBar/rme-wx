@@ -1,9 +1,12 @@
 #include "ContextHelp.h"
 
+#include <wx/app.h>
 #include <wx/bookctrl.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
+#include <wx/filename.h>
 #include <wx/sizer.h>
+#include <wx/stdpaths.h>
 #include <wx/textctrl.h>
 #include <wx/webview.h>
 
@@ -134,11 +137,11 @@ wxString bodyHtml(const wxString& text) {
 
 // The help page. Keys pressed inside the web view do not reach the dialog, so Escape and
 // Shift+F1 are handled by the page, which "navigates" to tmhelp:close / tmhelp:shortcuts.
+// The page's own title is an invisible character: the window is called "Help" and the heading says the topic, and a
+// screen reader would read any other title once for the page and again for each window around it.
 wxString pageHtml(const std::vector<Part>& parts) {
     wxString html =
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<title>Help: " +
-        escapeHtml(parts.front().title) +
-        "</title>\n<style>\n"
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<title>&#8203;</title>\n<style>\n"
         ":root { color-scheme: light dark; }\n"
         "body { font: 11pt \"Segoe UI\", system-ui, sans-serif; margin: 12px 18px; line-height: 1.45; }\n"
         "h1 { font-size: 1.35em; margin: 0 0 .6em; }\n"
@@ -159,7 +162,23 @@ wxString pageHtml(const std::vector<Part>& parts) {
             "  if (e.key === 'Escape') { e.preventDefault(); location.href = 'tmhelp:close'; }\n"
             "  else if (e.key === 'F1') { e.preventDefault(); if (e.shiftKey) location.href = 'tmhelp:shortcuts'; }\n"
             "});\n"
-            "document.getElementById('top').focus();\n"
+            // The heading gets the focus at once, and again a moment after the page has the keyboard: a screen
+            // reader that is still loading the page misses the first one. A key or click in between cancels it.
+            "var heading = document.getElementById('top'), again = 0;\n"
+            "heading.focus();\n"
+            "function cancel() { clearTimeout(again); again = -1; }\n"
+            "function focusAgain() {\n"
+            "  if (again) return;\n"
+            "  again = setTimeout(function () {\n"
+            "    var fresh = heading.cloneNode(true);\n"  // a new element, so that the focus is reported again
+            "    heading.replaceWith(fresh);\n"
+            "    fresh.focus();\n"
+            "  }, 500);\n"
+            "}\n"
+            "document.addEventListener('keydown', cancel);\n"
+            "document.addEventListener('mousedown', cancel);\n"
+            "window.addEventListener('focus', focusAgain);\n"
+            "if (document.hasFocus()) focusAgain();\n"
             "</script>\n</body></html>\n";
     return html;
 }
@@ -173,9 +192,18 @@ bool addWebView(wxDialog& dlg, wxSizer* sizer, const wxString& html, bool shortc
     if (wxWebView::IsBackendAvailable(wxWebViewBackendEdge)) backend = wxWebViewBackendEdge;
 #endif
     if (!wxWebView::IsBackendAvailable(backend)) return false;
-    wxWebView* web = wxWebView::New(&dlg, wxID_ANY, wxString(), wxDefaultPosition, dlg.FromDIP(wxSize(660, 460)),
-                                    backend);
+    wxWebViewConfiguration config = wxWebView::NewConfiguration(backend);
+#ifdef __WXMSW__
+    // Edge keeps a cache, by default in the user's profile. The program is portable, so it goes
+    // with the temporary files.
+    config.SetDataPath(wxFileName(wxStandardPaths::Get().GetTempDir(), wxTheApp->GetAppName() + " help").GetFullPath());
+#endif
+    wxWebView* web = wxWebView::New(config);
     if (!web) return false;
+    if (!web->Create(&dlg, wxID_ANY, wxString(), wxDefaultPosition, dlg.FromDIP(wxSize(660, 460)))) {
+        web->Destroy();
+        return false;
+    }
     web->EnableContextMenu(false);
     web->EnableAccessToDevTools(false);
     web->Bind(wxEVT_WEBVIEW_NAVIGATING, [&dlg, shortcuts](wxWebViewEvent& e) {
@@ -188,7 +216,21 @@ bool addWebView(wxDialog& dlg, wxSizer* sizer, const wxString& html, bool shortc
             dlg.EndModal(wxID_MORE);
     });
     // Put the keyboard (and the screen reader) in the page once it is shown.
-    web->Bind(wxEVT_WEBVIEW_LOADED, [web](wxWebViewEvent&) { web->SetFocus(); });
+    web->SetLabel(wxString());  // otherwise screen readers say "wxWebView"
+    web->Bind(wxEVT_WEBVIEW_LOADED, [web](wxWebViewEvent&) {
+#ifdef __WXMSW__
+        // The dialog has usually focused the web view's outer window before the page was there.
+        // SetFocus would then do nothing, and the page would never get the focus (or be read):
+        // wxWebView only passes the focus on to the page when it receives this event.
+        if (wxWindow::FindFocus() == web) {
+            wxFocusEvent e(wxEVT_SET_FOCUS, web->GetId());
+            e.SetEventObject(web);
+            web->ProcessWindowEvent(e);
+            return;
+        }
+#endif
+        web->SetFocus();
+    });
     web->SetPage(html, wxString());
     sizer->Add(web, 1, wxEXPAND | wxALL, dlg.FromDIP(8));
     return true;
@@ -216,7 +258,7 @@ wxString compose(wxWindow* focus, wxString* titleOut) {
 void show(wxWindow* focus, wxWindow* parent, std::function<void()> shortcuts) {
     const std::vector<Part> parts = collect(focus);
     const wxString title = parts.front().title;
-    wxDialog dlg(parent, wxID_ANY, "Help: " + title, wxDefaultPosition, wxDefaultSize,
+    wxDialog dlg(parent, wxID_ANY, "Help", wxDefaultPosition, wxDefaultSize,
                  wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     auto* s = new wxBoxSizer(wxVERTICAL);
     wxTextCtrl* text = nullptr;
