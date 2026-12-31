@@ -28,6 +28,8 @@
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>TotalMix Access asks VoiceOver to speak mixer changes while another app is in front.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

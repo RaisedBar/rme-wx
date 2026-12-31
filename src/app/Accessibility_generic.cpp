@@ -30,5 +30,6 @@ void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
 }
 
 void announce(wxWindow*, const wxString&) {}
+void setBackgroundSpeech(bool) {}
 
 }  // namespace a11y

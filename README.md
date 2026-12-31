@@ -12,6 +12,22 @@ The structure follows the 3rd Wave / Prophet '08 editors (`..\3wx`, `..\p8wx`): 
 same accessibility layer (`Accessibility.h`, UIA announcements, `ChangeAnnouncer`), `settings.xml` and the
 same audit script.
 
+## Installing (Windows)
+
+Run `TotalMixAccess-<version>-setup.exe` (Windows 10 or 11, 64-bit). It uses the standard Windows
+setup wizard. By default it installs for you alone, in your own programs folder, without asking for
+administrator rights; its first page offers installing for all users instead. It adds TotalMix Access to
+the Start menu, and on request to the desktop.
+
+If JAWS is installed, the wizard offers to copy the JAWS settings and scripts (see Accessibility below)
+into the settings folder of every JAWS version and language you have. A file already there is kept,
+because it may hold your own changes; the wizard then says which files it kept, and the new ones are in
+the `jaws` folder of the program folder. NVDA needs nothing extra: the installer includes NV Access's
+controller client, which lets NVDA speak while the app is in the background.
+
+Installing a newer version closes TotalMix Access if it is running and starts it again afterwards. Your
+settings in `%APPDATA%\TotalMixAccess` are kept, also when you uninstall it from Settings > Apps.
+
 ## Building (Windows, Visual Studio 2022)
 
 wxWidgets comes from vcpkg in classic mode, installed into this project's own folder,
@@ -32,6 +48,11 @@ Don't install wxWidgets into vcpkg's shared `installed\` folder. The MSBuild int
 every project on the computer and links all of the libraries there, so projects that build their own
 wxWidgets would get vcpkg's copy as well.
 
+vcpkg from March 2026 (commit c3867e714d) until its fix in June 2026 (commit cc68f7fe81, pull request
+#52360) deletes the DLLs it copies next to the exe whenever the exe is linked again, so the app then
+fails to start with error 0xC0000135. Update vcpkg, or cherry-pick that one commit, as was done on this
+machine on 10 December 2026.
+
 Then open `TotalMixAccess.sln`, pick `Debug|x64` or `Release|x64` and build. From the command line:
 
 ```
@@ -41,15 +62,20 @@ bin\x64\Release\TotalMixTests.exe
 
 Output goes to `bin\x64\<Configuration>\`. vcpkg copies the wxWidgets DLLs next to the exe.
 
+To build the installer, install Inno Setup 6 (`winget install JRSoftware.InnoSetup`), build `Release|x64`,
+then run `tools\make-installer.ps1`. It writes `bin\installer\TotalMixAccess-<version>-setup.exe`, taking
+the version from `CMakeLists.txt`. `-BinDir` picks another build folder; the installer script,
+`installer\TotalMixAccess.iss`, takes the DLLs of a vcpkg dynamic build and works with a static one too.
+
 CMake also works (`cmake --preset windows-vs2022`, or `macos-xcode` on a Mac). Set `VCPKG_ROOT` first. The
 presets turn vcpkg manifest mode off.
 
 | Project | Contents |
 |---|---|
-| `src/core` (static lib, no GUI) | `Osc` (OSC 1.0 messages and bundles), `UdpSocket` (non-blocking UDP, polled), `Scale` (RME fader and frequency curves, value text), `Params` (the RME OSC table), `Link` (is TotalMix sending / answering?), `PortCheck` (which program holds a UDP port), `VoiceCommand` (voice command language and parser), `CommandSequencer` (runs a voice command across TotalMix's pages) |
+| `src/core` (static lib, no GUI) | `Osc` (OSC 1.0 messages and bundles), `UdpSocket` (non-blocking UDP, polled), `Scale` (RME fader and frequency curves, value text), `Params` (the RME OSC table), `Link` (is TotalMix sending / answering?), `PortCheck` (which program holds a UDP port), `VoiceCommand` (voice command language and parser), `CommandSequencer` (runs a voice command across TotalMix's pages), `Mackie` (the Mackie Control protocol and what the surface's controls do) |
 | `src/app` | Main frame, `MixerPanel` (page 1), `PagePanel` (pages 2 to 4, and the Control Room and Global tabs, built from the table), `BusSelector`, `ParamControls`, settings, accessibility layer |
 | `tests` | Core tests: OSC encoding, bundles, malformed packets, scales, table, UDP loopback |
-| `tools` | `a11y-audit.ps1`: checks that every control in the running app has an MSAA and UIA name |
+| `tools` | `a11y-audit.ps1`: checks that every control in the running app has an MSAA and UIA name. `surface-test.py`: end-to-end test of the control surface with a fake TotalMix FX and a fake surface. `fake-totalmix.py`: a fake TotalMix FX (OSC page 1: rows, banks, submixes, mute, solo and the Control Room buttons) for trying the app and its surfaces without an RME interface; `--layout` prints the settings.xml layout to use with it. `midi-monitor.py`: prints what a MIDI device sends, one plain line per message |
 
 ## Setting up TotalMix FX
 
@@ -97,6 +123,24 @@ The screen reader hears the tab's name first when the tab changes, then the chan
 control: "Mixer, AN 1, Volume slider" or "Channel Settings, AN 1, Volume slider". JAWS says the
 label of a group box before the control in it, so on the Mixer the tab's name goes into the strip's
 label ("Mixer, AN 1") until the focus leaves the strip.
+
+TotalMix Access keeps speaking while another program is in front, such as your DAW: changes from a
+control surface or voice command, clipping and feedback warnings, test steps and finished checks.
+Screen readers ignore announcements from a window in the background, so then it speaks through the
+screen reader's own interface:
+
+- NVDA: through NV Access's controller client, `nvdaControllerClient.dll`, which the build copies next
+  to the exe from `third_party/nvda-controller-client` (LGPL 2.1, see the licence there). Ship it with
+  the app.
+- JAWS: through JAWS's own API, which is installed with JAWS.
+- VoiceOver on macOS: through AppleScript. Turn on "Allow VoiceOver to be controlled with AppleScript"
+  in VoiceOver Utility, under General. The first time, macOS asks whether TotalMix Access may control
+  VoiceOver; choose Allow. If you chose Don't Allow, change it in System Settings > Privacy & Security >
+  Automation.
+- Narrator and other screen readers hear nothing from it in the background.
+
+Nothing is spoken in the background while Windows is locked or shows a secure screen. View > Speak in
+the Background turns background speech off.
 
 The Mixer tab looks like TotalMix FX. The row selector and bank navigation are at the top. The channel
 strips run left to right. TotalMix FX's Control Room and Global sections have tabs of their own, so
@@ -151,8 +195,9 @@ once Voice > Learn Channel Names has run.
   the context, and names are just the parameter ("Band 1 gain").
 - A slider's accessible value is text, not a position: "-5.5 dB", "L20", "Bell", "1.25 kHz".
   - **JAWS needs a settings file to read this text.** JAWS reads Windows sliders itself and speaks
-    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (next to the
-    program in the Windows zip, and in the `jaws` folder of the source) tells JAWS to use the app's
+    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (the installer can
+    copy it for you; it is also next to the program in the Windows zip, and in the `jaws` folder of the
+    source) tells JAWS to use the app's
     text for sliders in TotalMix Access only. Copy it to your JAWS user settings folder, for example
     `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, using your JAWS version and language. If
     a `TotalMixAccess.jcf` is already there, add its two lines to that file instead. Then switch away
@@ -165,7 +210,8 @@ once Voice > Learn Channel Names has run.
   - **And a script for the faders.** On Up / Down Arrow, JAWS speaks a slider from what it saw
     last, so it said the value from before the key press. The app moves its sliders silently on
     those keys and announces the new value itself. `TotalMixAccess.jsb` (compiled from
-    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value, and makes JAWSKey+Q
+    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value. It also makes each new
+    announcement from the app cut off the one before, instead of waiting for it, and makes JAWSKey+Q
     say that the TotalMix Access scripts are loaded. Copy both to the same folder. If you already
     have scripts for TotalMix Access, add the functions in
     `TotalMixAccess.jss` to yours and compile them with the JAWS Script Manager.
@@ -196,6 +242,38 @@ once Voice > Learn Channel Names has run.
   each channel. It then puts the row, bank and page back, speaks a summary and opens a report: the
   channels above the level, loudest first, then any channel without level data, then every channel
   checked. The report is plain text and can be copied. Changing the page cancels the check.
+  Some interfaces, such as the Fireface UFX+, send level meters only as meter positions with no dB
+  values. Then any channel whose meter moves at all counts as noisy, and the report and Speak Levels
+  (Ctrl+Shift+L) give its level as a percentage of the meter.
+- Mixer > Check for Clipping finds channels whose level meter reaches the top (full scale) and says
+  where the level comes from. Play the music that clips, ideally a loop or a held chord, and keep
+  playing until the report opens. Choose how long to listen to each bank (default 5 seconds).
+  TotalMix Access shows every bank of the Inputs, Playbacks and Outputs rows in turn, as the noise
+  check does, and counts how often each meter reaches the top. Then, for each output that clipped, it
+  selects that output's submix (using only submix numbers it has learned) and reads the Inputs and
+  Playbacks faders, to list the channels that feed it. It changes nothing in the mix, puts the submix,
+  row, bank and page back, speaks a summary and opens a report:
+  - each channel that clipped, most often first. An input clipped before TotalMix FX: lower what is
+    plugged in, or the input's gain or reference level. A playback came clipped from the computer. An
+    output's submix adds up to too much: the report lists the channels turned up in it that were
+    playing, with their faders and meter peaks, and says which are above 0 dB;
+  - effects in Feedback Pairs whose return peaked clearly higher than their send, which may be
+    distorting;
+  - every channel that played, loudest first, then the silent ones.
+  Meter readings are a percentage of the meter's height. TotalMix FX sends no dB value for its meters,
+  so none is given.
+- Mixer > Warn About Clipping (on by default) says "Clipping on Output 3rd Wave" when a meter of the
+  bank shown, or of the channel on Channel Settings, reaches the top: once per channel every 10
+  seconds, and never while a check or voice command is running.
+- Mixer > Find Distortion finds which external effect distorts, when the distortion is made inside an
+  effect and no meter reaches the top. Choose the effect returns to test (from Feedback Pairs) and
+  how long each step lasts (default 15 seconds), then play continuously, the same way throughout.
+  In the submix TotalMix FX shows, the test has everything on, then every return down, then each
+  return down on its own, then everything on again. Each step is announced by its number only
+  ("Step 3"), so you judge by ear. Afterwards, tick the steps where the distortion stopped; the result
+  says what each step was and which effect it points to, or that it comes from the dry sound. Every
+  fader is read before anything changes and put back at the end. Switching to another page stops the
+  test, and the faders are still put back.
 - Feedback warnings for external effects. An effect is fed from a submix (its send) and comes back on
   an input (its return). If the return's fader is up in its own submix, or effects feed each other
   round a chain (Cosmic into Sea Legs and Sea Legs into Cosmic), the sound feeds back.
@@ -247,8 +325,11 @@ and the check fails, the app looks at the UDP ports to say why. It reports:
   on port 7002: set the Send port to 7002"). If TotalMix isn't listening anywhere, a free port is
   suggested instead.
 - **Nothing is listening on the Send port.**
-- **TotalMix FX listens on the Send port but doesn't answer.** In this case, check its Remote Controller
-  Address and Port outgoing.
+- **TotalMix FX listens on the Send port but doesn't answer.** First switch to TotalMix FX and check
+  that it is showing its mixer. When it connects to the interface, it can ask whether to use the
+  settings stored in the device or those in TotalMix FX. Its window is then titled "Connect to" and
+  the interface's name, and it doesn't answer OSC until you choose. If the mixer is showing, check
+  TotalMix FX's Remote Controller Address and Port outgoing.
 - **The Send and Receive ports are the same.**
 - **TotalMix FX is sending level meters but ignoring our requests.**
 
@@ -311,6 +392,143 @@ Help > Voice Commands lists the commands.
   It then recognises that file instead of a microphone and only logs what it would do. Also set
   `TOTALMIX_VOICE_TEST_RUN=1` to really send the commands.
 - macOS: not available yet.
+
+## Control surface (Windows)
+
+A Mackie Control surface (a Mackie Control Universal, a Behringer X-Touch, or another surface in Mackie
+Control mode) can drive the mixer, with speech telling you where you are.
+
+The surface connects to TotalMix Access, not to TotalMix FX. TotalMix FX keeps its own position for
+its Mackie Control remote and never says where it is, so the app could not tell which channel a fader
+belongs to. Here the surface's faders are the strips of the Mixer tab's bank, and TotalMix Access sends
+every move to TotalMix FX over OSC.
+
+To set it up:
+
+1. In TotalMix FX, open **Options > Settings > MIDI** and untick **In Use** for any remote that uses the
+   surface's ports. A MIDI port can only be open in one program at a time.
+2. Put the surface in Mackie Control mode.
+3. In TotalMix Access, open **TotalMix > Control Surfaces** (Ctrl+Shift+M) and press **Add**. Give the
+   surface a name (for example Desk), and choose its type and its MIDI input and output. The output
+   moves the motor faders, lights the buttons and shows the channel names on the display. The surface
+   still works without one.
+
+You can add as many surfaces as you like, for example one at the desk and one in the live room. They
+all control the Mixer tab's bank, row and submix, so moving them from one surface moves them for all,
+and each surface's motor faders and lights follow changes made on the others. A change is said once,
+by the app, whichever surface made it. In the list, Enter edits the selected surface and Delete removes
+it; **Use this surface** in its settings turns it off without removing it. Changes take effect when you
+press OK, and surfaces whose settings did not change stay connected.
+
+The surfaces are saved in settings.xml under `<Surfaces>`. A settings file from an earlier version, with
+one `<Surface>`, is read as one surface called Surface 1.
+
+If a port is missing or in use, the app says so once, with the surface's name, and tries again every 5
+seconds, so a surface that is switched on later is found. Help > Control Surfaces lists every button.
+
+Hearing where you are:
+
+- Touch a fader: its channel and level ("AN 3, -6.0 dB"). The master fader says "Main out".
+- Name/Value: the submix, the row and the channels of the bank ("Submix Phones 1/2, Inputs row, channels
+  AN 1 to AN 8").
+- Changes of submix, row and bank are spoken, and so is each change you make once TotalMix FX has
+  taken it ("AN 3 Volume -10.0 dB", "PB 2 Mute on"). This includes changes made just after a bank or
+  row change, when the app does not announce TotalMix FX's own page refresh.
+- A button that does nothing says its name ("Save, not used").
+- Help mode: press Shift twice quickly. Every control then says what it does, and the channel and value
+  it would change ("Mute 2: mute AN 2", "Fader 1: volume of AN 1, now -6.0 dB"), and changes nothing.
+  Press Shift twice again to leave it.
+
+What the controls do (after RME's own Mackie Control mapping, where it has one):
+
+- Faders 1 to 8: volume. On the Inputs and Playbacks rows, how much goes to the submix. Master fader:
+  Main Out volume.
+- V-Pots: pan. Press a V-Pot to centre it.
+- Mute and Select: mute and select. Solo: solo, or cue on the Outputs row.
+- Jog wheel: previous or next submix, on any row.
+- Rec 1 to 8 on the Outputs row: make that output the submix, as RME's mapping does.
+- Cursor Up and Down: previous or next row. Inputs, Audio Tracks and Outputs (global view): that row.
+  Their lights show the row.
+- Cursor Left and Right, Bank Left and Right: previous or next bank. Channel Left and Right, Rewind and
+  Fast Forward: move the bank by one channel.
+- F1 to F8: snapshots 1 to 8. Undo: TotalMix FX undo.
+- EQ: global mute. Plug-in: global solo. Stop: dim. Play: talkback. Pan: mono. Flip: speaker B.
+
+Using the surface while Channel Settings, FX and Snapshots or Room EQ is shown goes to the Mixer tab
+first: TotalMix FX shows one OSC page at a time, and the surface works on the mixer page. While the app
+is busy in TotalMix FX (learning submix names, a voice command, a noise or feedback check), the surface
+changes nothing and says why at most every 3 seconds.
+
+Fader moves are sent at most once every 20 ms. A motor fader is not moved while it is touched, or for
+0.4 seconds after it was last moved or let go, so it does not fight your hand on surfaces without
+touch sensing.
+
+Testing: `tools\surface-test.py` runs the app against a fake TotalMix FX and a fake surface on loopMIDI
+ports, and checks what it sends and says. It sets `TOTALMIX_SPEECH_LOG`, which makes the app append
+every announcement to that file. The core tests cover the protocol and the mapping. vSurface (a separate project),
+a virtual Mackie Control with accessible controls, can stand in for the hardware on loopMIDI ports.
+
+Not tested yet with a real Mackie Control Universal or X-Touch, or with TotalMix FX itself.
+
+### Arturia BeatStep Pro
+
+Choose Arturia BeatStep Pro as the surface type in TotalMix > Control Surfaces (Add or Edit), then choose its two
+ports; the choices are saved. The MIDI input is the port its knobs and step buttons send Mackie Control
+on, and the Pads MIDI input the port its pads send on. The BeatStep Pro sends Mackie Control only over USB,
+never from its MIDI out socket, so connect it by USB: to the computer, where its ports are MIDIIN2
+(Arturia BeatStep Pro) and Arturia BeatStep Pro, or to a MIDI interface with a USB host port, which may
+name them differently. If both kinds of message arrive on one port, choose it for both; then only notes
+and control changes on channel 1 count, so sequencers playing on other channels change nothing. The
+ports are never chosen automatically, because a MIDI interface can name them anything and there may be
+more than one BeatStep Pro. Nothing is sent to the BeatStep Pro, because notes sent to it could play its
+sequencers.
+
+Use it in Control Mode with KNOBS pressed. In the sequencer modes it sends nothing that the app uses, so
+the sequencers work as normal. Its transport buttons are never used: they start and stop the sequencers.
+
+- Bottom knobs 1 to 8: volume. The knobs report a position of their own and ignore what is sent to them,
+  so the app uses the change between readings and the volume never jumps. Each click is 1/128 of the
+  fader's travel, more when turned fast. The first turn of a knob only says its channel and level.
+- Top knobs: pan. The first turn of a knob only says its channel and pan ("AN 1, pan Center").
+- Step buttons: odd ones solo (cue on the Outputs row), even ones mute. Steps 1 and 2 are channel 1,
+  steps 3 and 4 channel 2, and so on.
+- Bottom row of pads, from the left; with pad 8 held, the job in brackets:
+  - Pads 1 and 2: previous and next bank (previous and next row).
+  - Pads 3 and 4: previous and next submix (say the submix; say the row and the channels).
+  - Pad 5: dim (talkback). Pad 6: mono (speaker B). Pad 7: global mute (global solo).
+  - Pad 8 tapped: the submix, the row and the channels. Tapped twice quickly: help mode on or off.
+- Top row of pads, from the left (once set up as below); with pad 8 held, load snapshot 1 to 8:
+  - Pads 9, 10 and 11: Inputs, Playbacks and Outputs row.
+  - Pads 12 and 13: move the bank back or on by one channel.
+  - Pad 14: TotalMix FX undo.
+  - Pads 15 and 16: Main out volume down or up by 1 dB.
+- The BeatStep Pro's own Shift, arrows and touch strip send nothing, and KNOBS sends nothing when
+  pressed. So when a knob is turned in Control Mode without KNOBS (it then sends a control change of 64
+  and then 63 or 65, which Mackie Control never sends), the app says "the knobs are not in Mackie mode.
+  In Control Mode, press KNOBS", with the surface's name, at most every 5 seconds. The next knob turn
+  in Mackie mode starts with "Mackie mode on". Leaving Control Mode for a sequencer can't be noticed,
+  but the sequencers change nothing in TotalMix FX. This needs the Pads MIDI input.
+
+#### Setting up the top row of pads
+
+Out of the box the top row sends control changes 48 to 55, and three of them are the same as the
+transport buttons (Record 50, Stop 51, Play 54), so the app ignores them. To use them, give them other
+numbers in Arturia's MIDI Control Center, in the Control Mode preset:
+
+- Pads 9 to 16 (top row, from the left): Mode CC, CC numbers 102 to 109 (pad 9 is 102, pad 16 is
+  109), MIDI channel 1, Min 0, Max 127, Play mode Gate.
+- Leave pads 1 to 8 (bottom row) at CC 40 to 47, and check that they too are on MIDI channel 1 with Play
+  mode Gate. Gate matters: the app needs the release of pad 8 to tell a tap from a hold.
+- Channel 1, not User: the User channel can be changed from the front panel, and the app listens on
+  channel 1 only.
+- MIDI ports: USB (or USB and MIDI). The app gets the pads over USB, like the Mackie Control messages.
+
+102 to 109 are undefined in the MIDI standard and clash with nothing the BeatStep Pro or Mackie Control
+sends. Avoid 16 to 23 and 60 if the pads share a port with the Mackie Control messages: those are V-Pots
+and the jog wheel.
+
+`tools\midi-monitor.py` prints every MIDI message from a device, one plain line each, and was used to
+find all of this.
 
 ## Limitations / testing status
 

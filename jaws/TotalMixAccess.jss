@@ -8,6 +8,17 @@ Int Function ShouldSayFunctionsSpeakSlider (int theTypeCode)
 return 0 ; false: the app says the value
 EndFunction
 
+; TotalMix Access speaks through UIA notifications, marked "important, most recent", so each one
+; should replace the last. JAWS ignores that and queues them, so a new announcement waited for the
+; previous one to finish. Stop speech first, then let JAWS speak it as usual.
+
+Void Function UIANotificationEvent (int notificationKind, int notificationProcessing, string displayString, string activityId, string appName)
+if activityId == "TotalMixAccess.Announcement" then
+	StopSpeech ()
+endIf
+UIANotificationEvent (notificationKind, notificationProcessing, displayString, activityId, appName)
+EndFunction
+
 Script ScriptFileName () ; JAWSKey+Q
 ScriptAndAppNames ("TotalMix Access")
 EndScript

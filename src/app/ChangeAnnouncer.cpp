@@ -18,27 +18,31 @@ ChangeAnnouncer::~ChangeAnnouncer() { timer_.Stop(); }
 
 void ChangeAnnouncer::setDelayMs(int ms) { delayMs_ = std::max(0, ms); }
 
-void ChangeAnnouncer::post(const wxString& key, const wxString& text) {
+void ChangeAnnouncer::post(const wxString& key, const wxString& text, int settleMs) {
     if (text.empty()) return;
-    auto it = std::find_if(pending_.begin(), pending_.end(), [&](const auto& p) { return p.first == key; });
-    if (it != pending_.end())
-        it->second = text;
-    else
-        pending_.emplace_back(key, text);
+    auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& p) { return p.key == key; });
+    if (it != pending_.end()) {
+        it->text = text;
+        it->settleMs = std::max(it->settleMs, settleMs);
+    } else {
+        pending_.push_back({key, text, settleMs});
+    }
     // Every message restarts the wait (a timer of 0 ms is not allowed, so use 1 ms).
-    timer_.StartOnce(std::max(1, delayMs_));
+    int wait = delayMs_;
+    for (const Pending& p : pending_) wait = std::max(wait, p.settleMs);
+    timer_.StartOnce(std::max(1, wait));
 }
 
 void ChangeAnnouncer::flush() {
     if (pending_.empty()) return;
     wxString text;
     if (pending_.size() <= kMaxSpoken) {
-        for (const auto& p : pending_) {
+        for (const Pending& p : pending_) {
             if (!text.empty()) text += ". ";
-            text += p.second;
+            text += p.text;
         }
     } else {
-        text = wxString::Format("%zu parameters changed. Last: %s", pending_.size(), pending_.back().second);
+        text = wxString::Format("%zu parameters changed. Last: %s", pending_.size(), pending_.back().text);
     }
     pending_.clear();
     a11y::announce(source_, text);

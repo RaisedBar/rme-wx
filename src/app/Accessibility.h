@@ -42,5 +42,9 @@ void setGraphic(wxWindow* w, const wxString& name, const wxString& value);
 // Windows: UI Automation notification event (Windows 10 1709+; Narrator, NVDA, recent JAWS).
 // macOS: NSAccessibilityAnnouncementRequestedNotification (VoiceOver).
 void announce(wxWindow* source, const wxString& text);
+// While no window of this program is in the foreground, announce() speaks through the screen
+// reader's own API, because screen readers ignore announcements from background windows: NVDA or
+// JAWS on Windows, VoiceOver (through AppleScript) on macOS. On by default.
+void setBackgroundSpeech(bool on);
 
 }  // namespace a11y

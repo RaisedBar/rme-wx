@@ -87,10 +87,13 @@
     <ClCompile Include="Accessibility_msw.cpp" />
     <ClCompile Include="Announce_msw.cpp" />
     <ClCompile Include="VoiceInput_msw.cpp" />
+    <ClCompile Include="ClipCheckDialog.cpp" />
     <ClCompile Include="NoiseCheckDialog.cpp" />
     <ClCompile Include="VoiceSettingsDialog.cpp" />
     <ClCompile Include="RenameChannelDialog.cpp" />
     <ClCompile Include="FeedbackPairsDialog.cpp" />
+    <ClCompile Include="SurfaceSettingsDialog.cpp" />
+    <ClCompile Include="MidiPort_msw.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="App.h" />
@@ -106,10 +109,13 @@
     <ClInclude Include="AppContext.h" />
     <ClInclude Include="Accessibility.h" />
     <ClInclude Include="VoiceInput.h" />
+    <ClInclude Include="ClipCheckDialog.h" />
     <ClInclude Include="NoiseCheckDialog.h" />
     <ClInclude Include="VoiceSettingsDialog.h" />
     <ClInclude Include="RenameChannelDialog.h" />
     <ClInclude Include="FeedbackPairsDialog.h" />
+    <ClInclude Include="SurfaceSettingsDialog.h" />
+    <ClInclude Include="MidiPort.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="TotalMixAccess.rc" />
@@ -127,6 +133,10 @@
       <WebView2LoaderDir Condition="'$(Configuration)'!='Debug'">$(_ZVcpkgCurrentInstalledDir)bin\</WebView2LoaderDir>
     </PropertyGroup>
     <Copy SourceFiles="$(WebView2LoaderDir)WebView2Loader.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(WebView2LoaderDir)WebView2Loader.dll')" />
+  </Target>
+  <!-- NVDA's controller client, loaded at run time to speak while the app is in the background. -->
+  <Target Name="CopyNvdaControllerClient" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\third_party\nvda-controller-client\x64\nvdaControllerClient.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
