@@ -3,6 +3,10 @@
 // is added where it says something more.
 #include "ContextHelp.h"
 
+#include <cmath>
+
+#include "ValueScale.h"
+
 #include <map>
 
 namespace help {
@@ -181,8 +185,13 @@ wxString keys(const rme::ParamDef& d) {
             if (d.readout == rme::Readout::Pan)
                 return "Left and Right Arrow move it, Page Up and Page Down in bigger steps, Home and End to the ends. "
                        "Ctrl+Delete centres it.";
-            return "The arrow keys change it a step at a time, Page Up and Page Down in bigger steps, Home and End go to "
-                   "the ends.";
+            {
+                const bool reset = d.kind == Kind::Freq ? !std::isnan(rme::scale::freqRangeOf(d).reset)
+                                                        : !std::isnan(rme::scale::rangeOf(d).reset);
+                return "The arrow keys change it a step at a time, Page Up and Page Down in bigger steps, Home and End go "
+                       "to the ends." +
+                       wxString(reset ? " Ctrl+Delete sets it to TotalMix FX's default." : "");
+            }
         case Kind::Toggle:
         case Kind::OnOff: return "Space switches it on or off.";
         case Kind::ToggleButton:

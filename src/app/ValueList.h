@@ -1,5 +1,5 @@
-// A value as a list of texts, used on Windows instead of a slider for volumes ("+6.0 dB" ... "-64.5 dB", "-∞ dB", loudest
-// first, so that Up is louder) and pan ("L100" ... "Center" ... "R100", so that Left moves left). JAWS reads a Windows
+// A value as a list of texts, used on Windows instead of a slider: for volumes ("+6.0 dB" ... "-64.5 dB", "-∞ dB", loudest
+// first, so that Up is louder), other settings ("300 ms", highest first), and pan ("L100" ... "Center" ... "R100", so that Left moves left). JAWS reads a Windows
 // slider as a percentage of its range unless it is given a settings file; it reads a list as the text in it. Positions are
 // those of the slider this replaces.
 //
@@ -23,7 +23,7 @@
 class ValueList : public wxChoice {
 public:
     struct Range {
-        int max = 0;          // positions are 0 to max
+        int min = 0, max = 0;  // the positions
         int step = 1;         // between list items
         int page = 1;         // Page Up / Page Down
         int reset = -1;       // the default, for Ctrl+Delete; -1 if not known
@@ -35,12 +35,7 @@ public:
     ValueList(wxWindow* parent, const Range& range, Text text, int position, std::function<void()> changed)
         : wxChoice(parent, wxID_ANY, wxDefaultPosition, parent->FromDIP(wxSize(90, -1))), range_(range),
           text_(std::move(text)), changed_(std::move(changed)) {
-        wxArrayString items;
-        for (int p = 0; p <= range_.max; p += range_.step) positions_.push_back(p);
-        if (range_.highFirst) std::reverse(positions_.begin(), positions_.end());
-        for (int p : positions_) items.Add(text_(p));
-        Set(items);
-        setPosition(position);
+        fill(position);
         Bind(wxEVT_CHOICE, [this](wxCommandEvent& e) {
             if (e.GetSelection() != wxNOT_FOUND) choose(e.GetSelection());
         });
@@ -68,9 +63,24 @@ public:
 
     int position() const { return position_; }
 
+    // Another range, with new texts.
+    void configure(const Range& range, int position) {
+        range_ = range;
+        fill(position);
+    }
+
+    // The text of the current item, until another one is chosen: what TotalMix FX calls this value.
+    void setCurrentText(const wxString& text) {
+        const int item = GetSelection();
+        if (item == wxNOT_FOUND || GetString(static_cast<unsigned>(item)) == text) return;
+        SetString(static_cast<unsigned>(item), text);
+        labelled_ = position_;
+    }
+
     void setPosition(int position) {
-        position = std::clamp(position, 0, range_.max);
+        position = std::clamp(position, range_.min, range_.max);
         if (position == position_) return;
+        restoreText();
         position_ = position;
         const int old = extra_;
         extra_ = wxNOT_FOUND;
@@ -98,7 +108,26 @@ private:
                                          [this](int a, int b) { return range_.highFirst ? a > b : a < b; });
         return static_cast<int>(std::min<std::ptrdiff_t>(it - positions_.begin(), std::ssize(positions_) - 1));
     }
+    void fill(int position) {
+        positions_.clear();
+        for (int p = range_.min; p <= range_.max; p += range_.step) positions_.push_back(p);
+        if (positions_.back() != range_.max) positions_.push_back(range_.max);
+        if (range_.highFirst) std::reverse(positions_.begin(), positions_.end());
+        wxArrayString items;
+        for (int p : positions_) items.Add(text_(p));
+        Set(items);
+        extra_ = labelled_ = wxNOT_FOUND;
+        position_ = -1;
+        setPosition(position);
+    }
+    void restoreText() {
+        if (labelled_ == wxNOT_FOUND) return;
+        const int item = find(labelled_);
+        SetString(static_cast<unsigned>(item), text_(labelled_));
+        labelled_ = wxNOT_FOUND;
+    }
     void choose(int item) {
+        restoreText();
         position_ = positions_[static_cast<size_t>(item)];
         changed_();
     }
@@ -117,5 +146,6 @@ private:
     std::function<void()> changed_;
     std::vector<int> positions_;  // of each item
     int position_ = -1;
+    int labelled_ = wxNOT_FOUND;  // the position whose item has setCurrentText()'s text
     int extra_ = wxNOT_FOUND;  // the item for a position between the steps
 };

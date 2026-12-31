@@ -78,8 +78,7 @@ and the page switch.
 
 - JAWS reads a Windows slider as a percentage unless the user installs the app's JAWS files. Volumes
   and pan are now lists of values on Windows (`src/app/ValueList.h`); macOS keeps the sliders, which VoiceOver
-  reads properly. Still sliders: gain, width, FX sends, EQ, dynamics, reverb, echo and Room EQ. Until they change, the
-  JAWS settings for sliders are needed for them.
+  reads properly. The other values followed on the local branch more-value-controls, see below.
 - Typing in the list is ignored on purpose: the first character of "-20" would jump to another level in a live mix.
 - The owner tried the Mixer strips' Volume with JAWS, without the JAWS files, on 31 December 2026: all good. Pan as a
   slider read a percentage first, so it became a list. Tried in the single-file program the same day: all good.
@@ -152,3 +151,15 @@ F1 help was not read by JAWS: the dialog focused the web view's outer window bef
   - Applied to the "before" files, setMirror gives the same entries as TotalMix FX, apart from the selected output and 00.
   - The owner tried it with the real TotalMix FX on 31 December 2026: the mirrors work well. Not tested: what loading a
     snapshot does to a mirror.
+
+## Every value as a list on Windows (31 December 2026)
+
+- No sliders are left on Windows. `src/core/ValueScale.*` has the range, step, unit and default of every Lin and Freq value.
+  Ranges: RME's Fireface UFX+ manual, TotalMix FX chapters. Defaults: a workspace file, where all untouched channels and
+  unused presets agree. RME does not document that a double click there sets the same.
+- `ParamControl::settle` compares the list with TotalMix FX's value and text once it has been silent for 150 ms: it relabels the
+  current item, speaks if the value the user chose was not taken, and drops a range that does not fit. Input gains:
+  `GainLearner` picks the one range that fits what was received.
+- Tested against the simulated TotalMix FX, which has pages 2 to 4 for this; its echo delay has another range on purpose.
+  The owner tried it with the real TotalMix FX and JAWS, without any JAWS files, the same day: all good. So the JAWS
+  files (the folder `jaws`) were removed; 5f24fe6 is the last commit that has them.

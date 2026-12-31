@@ -19,8 +19,8 @@ Windows 10 or 11, 64-bit. There is no installer: unzip `TotalMixAccess-<version>
 update it, close it and replace the file. To remove it, delete the file, and `%APPDATA%\TotalMixAccess` if you
 don't want to keep your settings.
 
-NVDA needs nothing extra. For JAWS, see Accessibility below: volumes and pan need nothing extra, and the zip has
-files that make JAWS read the other sliders properly.
+NVDA needs nothing extra. Nor does JAWS; if you copied JAWS files for an earlier
+version, see Accessibility below.
 
 ## Building (Windows, Visual Studio 2022)
 
@@ -107,7 +107,7 @@ strip's Settings button does the same. Alt+1 goes back to the control you were o
 Otherwise the Mixer tab starts on the first channel's Volume.
 
 The screen reader hears the tab's name first when the tab changes, then the channel and the
-control: "Mixer, AN 1, Volume slider" or "Channel Settings, AN 1, Volume slider". JAWS says the
+control: "Mixer, AN 1, Volume" or "Channel Settings, AN 1, Volume". JAWS says the
 label of a group box before the control in it, so on the Mixer the tab's name goes into the strip's
 label ("Mixer, AN 1") until the focus leaves the strip.
 
@@ -180,37 +180,25 @@ once Voice > Learn Channel Names has run.
 - Every strip has the same controls, so their names start with the channel name: "AN 1 Volume",
   "AN 1 Mute". Each strip is also a group named after the channel. On pages 2 to 4 the group boxes give
   the context, and names are just the parameter ("Band 1 gain").
-- Ctrl+Delete sets a volume to 0 dB and a pan to the centre, as a double click does in TotalMix FX. It does
-  nothing on Main out, where 0 dB could be very loud, or on settings whose default RME does not document.
-- On Windows, volumes and pan are lists of values, which JAWS reads without any settings files. Volumes have the
-  loudest first, so Up is louder; pan has the left first, so Left Arrow moves left. Page Up and Page Down move 3 dB, Home is +6 dB and End is off. Typing does not
-  choose a level. A level between the 0.5 dB steps, set in TotalMix FX, is shown as it is.
-- A slider's accessible value is text, not a position: "-5.5 dB", "L20", "Bell", "1.25 kHz".
-  - **JAWS needs a settings file to read this text.** JAWS reads Windows sliders itself and speaks
-    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (next to the program
-    in the Windows zip, and in the `jaws` folder of the source) tells JAWS to use the app's
-    text for sliders in TotalMix Access only. Copy it to your JAWS user settings folder, for example
-    `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, using your JAWS version and language. If
-    a `TotalMixAccess.jcf` is already there, add its two lines to that file instead. Then switch away
-    from TotalMix Access and back. Tested with JAWS 2027 on Windows 11.
-  - **JAWS also needs a keyboard file for the bank keys.** In JAWS, Ctrl+Left and Ctrl+Right read
-    the previous or next word, so JAWS speaks the slider's value before the app announces the new
-    bank. `TotalMixAccess.jkm`, next to `TotalMixAccess.jcf`, makes JAWS pass those two keys straight
-    to TotalMix Access, in this app only. Copy it to the same folder. If a `TotalMixAccess.jkm` is
-    already there, add its lines under `[Common Keys]` in that file instead.
-  - **And a script for the faders.** On Up / Down Arrow, JAWS speaks a slider from what it saw
-    last, so it said the value from before the key press. The app moves its sliders silently on
-    those keys and announces the new value itself. `TotalMixAccess.jsb` (compiled from
-    `TotalMixAccess.jss` with JAWS 2027) stops JAWS speaking the old value. It also makes each new
-    announcement from the app cut off the one before, instead of waiting for it, and makes JAWSKey+Q
-    say that the TotalMix Access scripts are loaded. Copy both to the same folder. If you already
-    have scripts for TotalMix Access, add the functions in
-    `TotalMixAccess.jss` to yours and compile them with the JAWS Script Manager.
+- Ctrl+Delete sets a volume to 0 dB and a pan to the centre, as a double click does in TotalMix FX. It sets the other values
+  to the defaults TotalMix FX gives new channels and presets; FX send and FX return go to off. It does nothing on Main
+  out, where 0 dB could be very loud, or on input gains and lists of types, whose defaults are not known.
+- On Windows, every value is a list of texts, which JAWS reads without any settings files. The highest value is first, so Up
+  is louder, higher or longer; pan has the left first, so Left Arrow moves left. Page Up and Page Down move in bigger
+  steps (3 dB for volumes), Home is the maximum and End is the minimum, or off. Typing does not choose a value. One between
+  the steps, set in TotalMix FX, is shown as it is.
+- On macOS these are sliders, whose accessible value is the same text, not a position.
+  - JAWS needs no settings files or scripts. Up to version 0.3.0 there were some for the sliders. If you copied
+    `TotalMixAccess.jcf`, `.jkm`, `.jss` and `.jsb` into your JAWS user settings folder, for example
+    `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, delete them, unless you added something of your own.
   - Faders move in 0.5 dB steps with Up / Down and 3 dB with Page Up / Page Down. Up is louder.
   - Fader, pan, frequency and type values are computed locally with RME's formulas. They are then
     replaced by TotalMix's own display string (the `...Val` messages).
-  - For values whose scale only TotalMix knows (compressor ratio, attack, Q, gain, ...), the slider first
-    reads a percentage. TotalMix's value, e.g. "2.5 ms", is spoken when it arrives.
+  - The other values are worked out from the ranges in RME's manual ("-30.0 dB", "300 ms", "4.0 to 1"). TotalMix's own text
+    has the last word: if it differs, the list changes to it, and it is spoken after your own change.
+  - The range of an input gain depends on the input. It is worked out from what TotalMix FX sends; until then the list has
+    "step 12" and so on, and TotalMix's value is spoken when it arrives. "No value" means that TotalMix FX has not sent
+    a gain for the channel.
 - Changes made in TotalMix FX, or by another controller, are spoken after a short delay, e.g.
   "AN 3 Mute on". Bursts of more than four changes are summarised.
   - Echoes of your own changes are not spoken, and neither are page refreshes after a page change, bank
@@ -561,8 +549,9 @@ find all of this.
     RME's table. The EQ and low-cut type lists assume four entries. If a device has fewer, the slider
     positions will not match. TotalMix's own display string is always shown and spoken, so you still hear
     the real value.
-  - The step count of linear sliders (100, 200 for pan and width) is a guess. TotalMix quantises the
-    value itself.
+  - The ranges and steps of the values are those of the Fireface UFX+ (`src/core/ValueScale.cpp`). If TotalMix FX sends
+    something else for a device, the app stops using the range for that control. The manual has no range for the echo's
+    delay time and feedback; 0 to 2 seconds and 0 to 100 are assumed.
   - "TotalMix FX stopped sending" is only detected while level meter data was arriving. Without it,
     TotalMix only sends changes.
 - A bank has at most 8 strips. Set TotalMix's "Number of faders per bank" to 8 or fewer, and the same

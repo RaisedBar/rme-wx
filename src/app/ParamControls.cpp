@@ -23,6 +23,13 @@ namespace {
 constexpr int64_t kEchoMs = 1000;
 // Level meters arrive many times a second; the visible text is updated at most this often.
 constexpr int64_t kLevelRefreshMs = 200;
+// How long TotalMix FX has to be silent about a value before the list is compared with it.
+constexpr int kSettleMs = 150;
+#ifdef __WXMSW__
+constexpr int kFreqSteps = 1000;    // positions from 20 Hz to 20 kHz
+constexpr int kFreqLineSteps = 5;   // Up / Down: 1/20 octave
+constexpr int kFreqPageSteps = 50;  // Page Up / Page Down: half an octave
+#endif
 
 #ifdef __WXOSX__
 // wxWidgets 3.3 on macOS: wxSlider is a composite window whose SetFocus() only focuses its
@@ -54,6 +61,13 @@ bool hasLetters(const wxString& s) {
 ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def, std::string address, bool vertical)
     : ctx_(ctx), def_(std::move(def)), address_(address.empty() ? def_.address() : std::move(address)) {
     const wxString label = wxString::FromUTF8(def_.label);
+    range_ = rme::scale::rangeOf(def_);
+    if (rme::scale::isInputGain(def_)) range_ = gain_.range();
+    freq_ = rme::scale::freqRangeOf(def_);
+    steps_ = range_.known() ? range_.steps() : def_.sliderSteps();
+#ifdef __WXMSW__
+    if (def_.kind == Kind::Freq) steps_ = kFreqSteps;
+#endif
     auto valueText = [&](int widthDip) {
         readout_ = new wxStaticText(parent, wxID_ANY, "", wxDefaultPosition, parent->FromDIP(wxSize(widthDip, -1)),
                                     wxST_NO_AUTORESIZE | (vertical ? wxALIGN_CENTRE_HORIZONTAL : 0));
@@ -101,29 +115,26 @@ ParamControl::ParamControl(wxWindow* parent, AppContext& ctx, rme::ParamDef def,
         case Kind::Freq: {
             label_ = new wxStaticText(parent, wxID_ANY, label);
 #ifdef __WXMSW__
-            if (def_.kind == Kind::Fader || def_.readout == Readout::Pan) {
-                const bool fader = def_.kind == Kind::Fader;
-                ValueList::Range range;
-                range.max = def_.sliderSteps();
-                range.step = fader ? rme::scale::kFaderLineSteps : 1;
-                range.page = fader ? rme::scale::kFaderPageSteps : std::max(1, range.max / 10);
-                range.reset = defaultPosition();
-                range.highFirst = fader;
-                // A neutral position until TotalMix FX reports the value.
-                const int start = fader ? rme::scale::kFaderDefault : range.max / 2;
-                list_ = new ValueList(parent, range, [this](int pos) { return positionText(pos); }, start,
+            {
+                list_ = new ValueList(parent, {0, 0}, [this](int pos) { return positionText(pos); }, 0,
                                       [this] { onLocalSlider(); });
+                configureList();
                 ctrl_ = list_;
+                if (def_.readout == Readout::Selection) list_->SetMinSize(parent->FromDIP(wxSize(130, -1)));
+                settleTimer_.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { settle(); });
                 break;
             }
 #endif
-            const int steps = def_.sliderSteps();
+            const int steps = steps_;
             long style = vertical ? (wxSL_VERTICAL | wxSL_INVERSE) : wxSL_HORIZONTAL;
             wxSize size = vertical ? parent->FromDIP(wxSize(-1, 160)) : parent->FromDIP(wxSize(160, -1));
             slider_ = new Slider(parent, wxID_ANY, 0, 0, steps, wxDefaultPosition, size, style);
             slider_->SetLineSize(def_.kind == Kind::Fader ? rme::scale::kFaderLineSteps : 1);
+            if (range_.known()) slider_->SetLineSize(range_.line);
             if (def_.kind == Kind::Fader)
                 slider_->SetPageSize(rme::scale::kFaderPageSteps);
+            else if (range_.known())
+                slider_->SetPageSize(range_.page);
             else
                 slider_->SetPageSize(std::max(1, steps / 10));
             // Start at a neutral position until TotalMix FX reports the value.
@@ -261,8 +272,93 @@ void ParamControl::setPositionQuietly(int pos) {
         setSliderQuietly(pos);
 }
 
+void ParamControl::configureList() {
+#ifdef __WXMSW__
+    const bool fader = def_.kind == Kind::Fader;
+    ValueList::Range r;
+    r.max = steps_;
+    r.page = std::max(1, steps_ / 10);
+    r.reset = defaultPosition();
+    r.highFirst = def_.readout != Readout::Pan && def_.readout != Readout::Selection;
+    if (fader) {
+        r.step = rme::scale::kFaderLineSteps;
+        r.page = rme::scale::kFaderPageSteps;
+    } else if (def_.kind == Kind::Freq) {
+        r.step = kFreqLineSteps;
+        r.page = kFreqPageSteps;
+        r.min = positionFromValue(static_cast<float>(rme::scale::freqToNorm(freq_.min)));
+        r.max = positionFromValue(static_cast<float>(rme::scale::freqToNorm(freq_.max)));
+    } else if (range_.known()) {
+        r.step = range_.line;
+        r.page = range_.page;
+    }
+    // A neutral position until TotalMix FX reports the value.
+    const int start = haveValue_                              ? positionFromValue(value_)
+                      : fader                                 ? rme::scale::kFaderDefault
+                      : r.reset >= 0                          ? r.reset
+                      : def_.readout == Readout::Selection    ? 0
+                                                              : steps_ / 2;
+    list_->configure(r, start);
+    if (rme::scale::isInputGain(def_) && !haveValue_) list_->setCurrentText("no value");
+#endif
+}
+
+void ParamControl::settle() {
+#ifdef __WXMSW__
+    if (!list_ || def_.kind == Kind::Fader || def_.readout == Readout::Pan) return;
+    if (rme::scale::isInputGain(def_) && valText_.empty()) {
+        list_->setCurrentText("no value");  // a channel without an input gain
+        return;
+    }
+    if (!valFresh_ || valText_.empty() || position() != valPos_) return;
+    const bool ours = localPending_;
+    localPending_ = false;
+    if (def_.readout != Readout::Selection) {
+        double shown = 0;
+        int decimals = 0;
+        if (!rme::scale::parseShown(valText_.ToStdString(wxConvUTF8), shown, decimals)) {
+            list_->setCurrentText(valDisplay());
+            return;
+        }
+        if (received_ && def_.kind == Kind::Lin) {
+            bool changed = false;
+            if (rme::scale::isInputGain(def_)) {
+                changed = gain_.add(value_, shown, decimals);
+                range_ = gain_.range();
+            } else if (range_.known()) {
+                if (rme::scale::agrees(range_, value_, shown, decimals)) {
+                    verified_ = true;
+                } else if (!verified_) {
+                    // Another scale than this app knows, perhaps on another device: don't claim values.
+                    const std::string unit = range_.unit;
+                    range_ = {};
+                    range_.unit = unit;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                steps_ = range_.known() ? range_.steps() : def_.sliderSteps();
+                configureList();
+                valPos_ = position();
+            }
+        }
+        // TotalMix FX did not take the value that was read out when it was chosen.
+        if (ours && localScaleExact()) {
+            const double step = def_.kind == Kind::Freq ? shown * 0.01 : range_.step * 0.51;
+            const double chosen = def_.kind == Kind::Freq
+                                      ? rme::scale::normToFreq(valueFromPosition(position()))
+                                      : range_.at(position());
+            const bool off = range_.offAtMin && std::isinf(shown) && position() == 0;
+            if (!off && !(std::abs(chosen - shown) <= step + 0.51 * std::pow(10.0, -decimals)))
+                ctx_.announceChange(wxString::FromUTF8(address_), valDisplay());
+        }
+    }
+    list_->setCurrentText(valDisplay());
+#endif
+}
+
 int ParamControl::positionFromValue(float v) const {
-    const int steps = def_.sliderSteps();
+    const int steps = steps_;
     if (def_.kind == Kind::Fader) {
         const double db = rme::scale::faderToDb(v);
         return std::clamp(static_cast<int>(std::lround((db - rme::scale::kFaderMinDb) / rme::scale::kFaderStepDb)), 0, steps);
@@ -272,7 +368,8 @@ int ParamControl::positionFromValue(float v) const {
 
 float ParamControl::valueFromPosition(int pos) const {
     if (def_.kind == Kind::Fader) return static_cast<float>(rme::scale::dbToFader(rme::scale::kFaderMinDb + pos * rme::scale::kFaderStepDb));
-    return static_cast<float>(pos) / static_cast<float>(def_.sliderSteps());
+    if (def_.kind == Kind::Freq && pos == defaultPosition()) return static_cast<float>(rme::scale::freqToNorm(freq_.reset));
+    return static_cast<float>(pos) / static_cast<float>(steps_);
 }
 
 wxString ParamControl::localText(int pos) const {
@@ -284,7 +381,7 @@ wxString ParamControl::localText(int pos) const {
 }
 
 wxString ParamControl::positionText(int pos) const {
-    const double norm = static_cast<double>(pos) / def_.sliderSteps();
+    const double norm = def_.kind == Kind::Freq ? valueFromPosition(pos) : static_cast<double>(pos) / steps_;
     std::string s;
     if (def_.kind == Kind::Fader)
         s = rme::scale::formatDb(rme::scale::kFaderMinDb + pos * rme::scale::kFaderStepDb);
@@ -294,13 +391,24 @@ wxString ParamControl::positionText(int pos) const {
         s = rme::scale::formatPan(norm);
     else if (def_.readout == Readout::Selection && pos < static_cast<int>(def_.choices.size()))
         s = def_.choices[static_cast<size_t>(pos)];
+    else if (range_.known())
+        s = rme::scale::formatValue(range_, range_.at(pos));
+    else if (list_)
+        s = "step " + std::to_string(pos);  // only TotalMix FX knows the value, and says it when it is set
     else
         s = rme::scale::formatPercent(norm);
     return wxString::FromUTF8(s);
 }
 
 wxString ParamControl::valDisplay() const {
+    double shown = 0;
+    int decimals = 0;
+    if ((range_.known() || def_.kind == Kind::Freq) &&
+        rme::scale::parseShown(valText_.ToStdString(wxConvUTF8), shown, decimals))
+        return wxString::FromUTF8(def_.kind == Kind::Freq ? rme::scale::formatFreq(shown)
+                                                          : rme::scale::formatValue(range_, shown, decimals));
     if (valText_.empty() || hasLetters(valText_)) return valText_;
+    if (def_.kind == Kind::Lin && !range_.unit.empty()) return valText_ + wxString::FromUTF8(range_.unit);
     if (def_.readout == Readout::Db) return valText_ + " dB";
     if (def_.kind == Kind::Freq) return valText_ + " Hz";
     return valText_;
@@ -345,6 +453,7 @@ bool ParamControl::echoing() const { return nowMs() - localMs_ < kEchoMs; }
 bool ParamControl::localScaleExact() const {
     if (check_ || toggle_) return true;
     if (def_.kind == Kind::Fader || def_.kind == Kind::Freq) return true;
+    if (list_ && range_.known()) return true;
     return def_.readout == Readout::Pan || def_.readout == Readout::Selection || def_.readout == Readout::None;
 }
 
@@ -374,6 +483,8 @@ void ParamControl::onLocalSlider() {
     if (refused()) return;
     localMs_ = nowMs();
     valFresh_ = false;
+    received_ = false;
+    localPending_ = true;
     value_ = valueFromPosition(position());
     send(value_);
     updateReadout();
@@ -381,9 +492,12 @@ void ParamControl::onLocalSlider() {
 
 int ParamControl::defaultPosition() const {
     // TotalMix FX has no OSC message for defaults. These are what a double click sets there. Main out is
-    // left out, as 0 dB there could be very loud. Other settings' defaults are not documented.
+    // left out, as 0 dB there could be very loud. For the others, see ValueScale.h.
     if (def_.kind == Kind::Fader && def_.name != "mastervolume") return rme::scale::kFaderDefault;
-    if (def_.readout == Readout::Pan) return def_.sliderSteps() / 2;
+    if (def_.readout == Readout::Pan) return steps_ / 2;
+    if (range_.known() && !std::isnan(range_.reset)) return static_cast<int>(std::lround((range_.reset - range_.min) / range_.step));
+    if (def_.kind == Kind::Freq && !std::isnan(freq_.reset))
+        return positionFromValue(static_cast<float>(rme::scale::freqToNorm(freq_.reset)));
     return -1;
 }
 
@@ -482,6 +596,8 @@ void ParamControl::onValue(float v) {
     }
     value_ = v;
     haveValue_ = true;
+    received_ = true;
+    if (list_) settleTimer_.StartOnce(kSettleMs);
     if (changed && def_.readout != Readout::None) valFresh_ = false;
     updateReadout();
 
@@ -522,6 +638,7 @@ void ParamControl::onText(const std::string& t) {
     valText_ = s;
     valFresh_ = true;
     if (ranged()) valPos_ = position();
+    if (list_) settleTimer_.StartOnce(kSettleMs);
     updateReadout();
     if (s.empty()) return;
     if (echoing()) {

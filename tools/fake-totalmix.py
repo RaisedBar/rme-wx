@@ -16,6 +16,7 @@ file of its own with them, in the environment variable TOTALMIX_SETTINGS, so tha
 
 Run: python -I tools\fake-totalmix.py [--ports in out] [--log file]    Stop with Ctrl+C.
 """
+import math
 import socket, struct, sys, threading, time
 
 BANK = 8
@@ -28,6 +29,27 @@ ROWS = {
 ROW_ADDR = ["/1/busInput", "/1/busPlayback", "/1/busOutput"]
 SUBMIXES = [(2 * i, name) for i, name in enumerate(ROWS[2])]  # /setSubmix value, name
 FLAGS = ["globalMute", "globalSolo", "mainDim", "mainTalkback", "mainMono", "mainSpeakerB"]
+
+
+# Pages 2 to 4, the settings that are not switches: name -> (lowest, highest, step, decimals, value). Q, gains and so on
+# are linear; "hz" ones are logarithmic from 20 Hz to 20 kHz.
+def value_params():
+    p2 = {"gain": (0, 75, 1, 0, 50), "width": (-1, 1, .01, 2, 1), "reverbSend": (-65, 6, .1, 1, -65),
+          "reverbReturn": (-65, 6, .1, 1, -65), "compTrsh": (-60, 0, .5, 1, -30), "compRatio": (1, 10, .1, 1, 1),
+          "expTrsh": (-99, -20, .5, 1, -60), "expRatio": (1, 10, .1, 1, 1), "compexpAttack": (0, 200, 1, 0, 10),
+          "compexpRelease": (100, 999, 1, 0, 300), "compexpGain": (-30, 30, .5, 1, 0), "alevMaxgain": (0, 18, .5, 1, 6),
+          "alevHeadroom": (3, 12, .5, 1, 6), "alevRisetime": (.1, 9.9, .1, 1, 5), "lowcutFreq": ("hz", 20, 500, 0, 20)}
+    for b, hz in ((1, 80), (2, 1000), (3, 5000)):
+        p2[f"eqGain{b}"] = (-20, 20, .5, 1, 0); p2[f"eqQ{b}"] = (.4, 9.9, .1, 1, 1); p2[f"eqFreq{b}"] = ("hz", 20, 20000, 0, hz)
+    p3 = {"reverbPredelay": (0, 999, 1, 0, 35), "reverbLowcut": ("hz", 20, 500, 0, 80), "reverbHighcut": ("hz", 5000, 20000, 0, 18000),
+          "reverbRoomscale": (.5, 3, .01, 2, 1.35), "reverbSmooth": (0, 100, 1, 0, 100), "reverbWidth": (0, 1, .01, 2, .6),
+          "reverbVolume": (-65, 6, .1, 1, -5), "echoFeedback": (0, 100, 1, 0, 11), "echoWidth": (0, 1, .01, 2, .8),
+          "echoVolume": (-65, 6, .1, 1, -2.5),
+          "echoDelaytime": (0, 4, .01, 2, 1.24)}  # not the range the app assumes, to test that it notices
+    p4 = {"reqDelay": (0, 42, .01, 2, 0), "reqVolumeCorr": (-24, 3, .1, 1, 0)}
+    for b, hz in enumerate((50, 100, 150, 200, 250, 300, 400, 600, 800), 1):
+        p4[f"reqGain{b}"] = (-20, 20, .1, 1, 0); p4[f"reqQ{b}"] = (.4, 9.9, .1, 1, 5); p4[f"reqFreq{b}"] = ("hz", 20, 20000, 0, hz)
+    return {2: p2, 3: p3, 4: p4}
 
 
 def pad(b): return b + b"\0" * (4 - len(b) % 4)
@@ -76,6 +98,8 @@ class Fake:
         self.state = {}                         # (row, channel, what) -> value: pan, mute, solo, cue, select
         self.flags = {f: 0.0 for f in FLAGS}
         self.master = 0.7
+        self.params = value_params()
+        self.values = {(p, n): d[4] for p, names in self.params.items() for n, d in names.items()}
 
     def out(self, addr, *args):
         try: self.sock.sendto(osc(addr, *args), ("127.0.0.1", OUT_PORT))
@@ -111,6 +135,19 @@ class Fake:
         self.out("/1/mastervolume", self.master)
         for f in FLAGS: self.out(f"/1/{f}", self.flags[f])
 
+    def send_value(self, page, name):
+        lo, hi, step, decimals, _ = self.params[page][name]; x = self.values[(page, name)]
+        v = math.log(x / 20) / math.log(1000) if lo == "hz" else (x - lo) / (hi - lo)
+        self.out(f"/{page}/{name}", float(v))
+        self.out(f"/{page}/{name}Val", "-oo" if lo == -65 and x <= -65 else f"{x:.{decimals}f}")
+
+    def set_value(self, page, name, v):
+        lo, hi, step, decimals, _ = self.params[page][name]; v = min(max(v, 0.0), 1.0)
+        if lo == "hz": x = min(max(round(20 * 1000 ** v), hi), step)  # here hi and step are the limits
+        else: x = lo + round(v * (hi - lo) / step) * step
+        if name == "gain" and 0 < x < 8: x = 8  # there is nothing between 0 and 8 dB
+        self.values[(page, name)] = x; self.send_value(page, name); self.note(f"{name} {x:.{decimals}f}")
+
     def strip_of(self, addr, prefix):
         try: n = int(addr[len(prefix):])
         except ValueError: return None
@@ -122,7 +159,11 @@ class Fake:
         if addr in ("/1", "/2", "/3", "/4"):
             self.page = int(addr[1])
             if self.page == 1: self.send_page()
+            for name in self.params.get(self.page, {}): self.send_value(self.page, name)
+            if self.page == 2: self.out("/2/trackname", ROWS[self.row][self.start[self.row]])
             return
+        if addr[1:2] in "234" and addr[3:] in self.params.get(int(addr[1]), {}) and x is not None:
+            self.set_value(int(addr[1]), addr[3:], x); return
         if not addr.startswith("/1/") and addr not in ("/setSubmix", "/setBankStart"): return
         if addr in ROW_ADDR:
             if x is None or x >= 0.5:

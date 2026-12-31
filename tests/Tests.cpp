@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +26,7 @@
 #include "Scale.h"
 #include "UdpSocket.h"
 #include "VoiceCommand.h"
+#include "ValueScale.h"
 #include "Workspace.h"
 
 using namespace rme;
@@ -120,6 +122,56 @@ static void testOscBundles() {
     CHECK(!decodePacket(badType, out));
     out.clear();
     CHECK(!decodePacket(nullptr, 0, out));
+}
+
+static void testValueScale() {
+    namespace sc = rme::scale;
+    auto def = [](int page, const char* name) { return *rme::findParam(page, name); };
+    // Every value that goes from 0 to 1 has a range, except the input gains; its default is on a step.
+    for (const auto& d : rme::allParams()) {
+        if (d.kind != Kind::Lin || d.readout == Readout::Pan || d.readout == Readout::Selection) continue;
+        const sc::ValueRange r = sc::rangeOf(d);
+        CHECK(r.known() != sc::isInputGain(d));
+        if (!r.known()) continue;
+        CHECK(std::fabs(r.at(r.steps()) - r.max) < 1e-6);
+        const double at = (r.reset - r.min) / r.step;
+        CHECK(r.reset >= r.min && r.reset <= r.max && std::fabs(at - std::round(at)) < 1e-6);
+        CHECK(r.line >= 1 && r.page > r.line);
+    }
+    auto text = [&](int page, const char* name, double v) { return sc::formatValue(sc::rangeOf(def(page, name)), v); };
+    CHECK(text(2, "eqGain1", 3) == "+3.0 dB");
+    CHECK(text(2, "eqGain1", -0.04) == "0.0 dB" || text(2, "eqGain1", -0.04) == "+0.0 dB");
+    CHECK(text(2, "compexpRelease", 300) == "300 ms");
+    CHECK(text(2, "compRatio", 4) == "4.0 to 1");
+    CHECK(text(2, "alevHeadroom", 6) == "6.0 dB");
+    CHECK(text(2, "reverbSend", -65) == "-\xE2\x88\x9E dB");
+    CHECK(text(3, "reverbWidth", 0.8) == "0.80");
+    // Frequencies.
+    CHECK(sc::freqRangeOf(def(2, "lowcutFreq")).max == 500);
+    CHECK(sc::freqRangeOf(def(4, "reqFreq9")).reset == 800);
+    // TotalMix FX's texts.
+    double v = 0;
+    int dec = 0;
+    CHECK(sc::parseShown("-5.2", v, dec) && v == -5.2 && dec == 1);
+    CHECK(sc::parseShown("+12 dB", v, dec) && v == 12 && dec == 0);
+    CHECK(sc::parseShown("1.25 kHz", v, dec) && v == 1250 && dec == 0);
+    CHECK(sc::parseShown("-oo", v, dec) && std::isinf(v) && v < 0);
+    CHECK(!sc::parseShown("Bell", v, dec) && !sc::parseShown("", v, dec));
+    // Whether a text fits the range: rounding is allowed, another scale is not.
+    const sc::ValueRange gain = sc::rangeOf(def(2, "eqGain1"));
+    CHECK(sc::agrees(gain, 0.5, 0, 1) && sc::agrees(gain, 0.75, 10, 0) && !sc::agrees(gain, 0.75, 6, 1));
+    const sc::ValueRange send = sc::rangeOf(def(2, "reverbSend"));
+    const double inf = std::numeric_limits<double>::infinity();
+    CHECK(sc::agrees(send, 0, -inf, 0) && !sc::agrees(send, 0.5, -inf, 0) && !sc::agrees(gain, 0, -inf, 0));
+    // The input gain's range is known once only one fits, and again after changing to another input.
+    sc::GainLearner g;
+    CHECK(!g.add(0, 0, 0) && !g.range().known() && g.range().unit == " dB");
+    CHECK(g.add(50.0 / 75, 50, 0) && g.range().max == 75);
+    CHECK(!g.add(10.0 / 75, 10, 0) && g.range().max == 75);
+    CHECK(g.add(0.5, 6, 1) && g.range().known() && g.range().max == 12);
+    CHECK(!g.add(0, 0, 1) && g.range().max == 12);
+    CHECK(g.add(1, 65, 0) && g.range().max == 65);
+    CHECK(g.add(0.5, 99, 0) && !g.range().known());  // no range fits
 }
 
 static void testScale() {
@@ -2129,6 +2181,7 @@ int main() {
     testOscRoundTrip();
     testOscBundles();
     testScale();
+    testValueScale();
     testParams();
     testLink();
     testVoiceParse();

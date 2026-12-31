@@ -41,6 +41,7 @@ add_library(TotalMixCore STATIC
     src/core/Osc.cpp       src/core/Osc.h
     src/core/UdpSocket.cpp src/core/UdpSocket.h
     src/core/Scale.cpp     src/core/Scale.h
+    src/core/ValueScale.cpp src/core/ValueScale.h
     src/core/Params.cpp    src/core/Params.h
     src/core/Link.cpp      src/core/Link.h
     src/core/PortCheck.cpp src/core/PortCheck.h

@@ -19,6 +19,7 @@
 #include <wx/wx.h>
 #include <wx/spinctrl.h>
 #include <wx/tglbtn.h>
+#include <wx/timer.h>
 
 #include <cstdint>
 #include <functional>
@@ -27,6 +28,7 @@
 
 #include "AppContext.h"
 #include "Params.h"
+#include "ValueScale.h"
 
 class ValueList;
 
@@ -72,6 +74,9 @@ private:
     int position() const;  // of the slider or the list
     void setPositionQuietly(int pos);
     bool ranged() const { return slider_ || list_; }
+    void configureList();
+    // Compares the list with what TotalMix FX sent, once it has stopped sending, and corrects the list.
+    void settle();
     void setSliderQuietly(int pos);  // a move from TotalMix FX: no value change event
     int defaultPosition() const;  // for Ctrl+Delete; -1 if not known
     bool onSliderKey(const wxKeyEvent& e);  // true if it handled the key
@@ -97,11 +102,20 @@ private:
     wxStaticText* readout_ = nullptr; // visible value text (sliders, spin controls, levels)
     wxWindow* spacer2_ = nullptr;     // empty third grid cell
     wxSlider* slider_ = nullptr;
-    ValueList* list_ = nullptr;       // Windows: volumes and pan, instead of a slider
+    ValueList* list_ = nullptr;       // Windows: instead of a slider
     wxCheckBox* check_ = nullptr;
     wxToggleButton* toggle_ = nullptr;
     wxSpinCtrl* spin_ = nullptr;
     wxTextCtrl* text_ = nullptr;
+
+    int steps_ = 1;                 // positions of the slider or list: 0 to steps_
+    rme::scale::ValueRange range_;  // Lin values; not known() if the scale is unknown
+    rme::scale::FreqRange freq_;
+    rme::scale::GainLearner gain_;
+    bool verified_ = false;         // range_ has agreed with TotalMix FX
+    bool received_ = false;         // value_ is from TotalMix FX, not our own change
+    bool localPending_ = false;     // our own change, not compared with TotalMix FX's answer yet
+    wxTimer settleTimer_;
 
     float value_ = 0.0f;
     bool haveValue_ = false;
