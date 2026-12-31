@@ -172,4 +172,5 @@ F1 help was not read by JAWS: the dialog focused the web view's outer window bef
 - `third_party/LICENCES.txt` is shown by Help > Licences. It lists what is linked into the Windows program (wxWidgets and the
   libraries it uses). Bring it up to date when a library is added or updated.
 - 0.4.0 was prepared on 31 December 2026 on the branch release-0.4.0. The owner tried the Windows version with JAWS and read the
-  release notes: all good. Still to do then: the trial build, the Mac version, the tag.
+  release notes: all good. The trial build
+  worked for Windows and macOS, and the tag v0.4.0 followed the same day. Still to do: try the Mac version with VoiceOver.

@@ -16,7 +16,7 @@ TotalMix Access is an accessible remote control for RME TotalMix FX, for Windows
 
 **Better help.** Screen readers now read the F1 help as soon as it opens.
 
-**macOS.** Tab now reaches the faders, and VoiceOver reads their names and values, with the name of the channel.
+**macOS.** Tab now reaches the faders, and VoiceOver reads their names and values, with the name of the channel. The Mac version of 0.4.0 has passed its automatic tests, but nobody has tried it with VoiceOver since the latest changes. If something does not read properly, please report it at https://github.com/RaisedBar/rme-wx/issues.
 
 ## Installing on Windows 10 or 11 (64-bit)
 
