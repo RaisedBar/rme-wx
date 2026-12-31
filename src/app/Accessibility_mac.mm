@@ -84,7 +84,9 @@ void restorePrefixed() {
     p = Prefixed();
 }
 
-void addPrefix(wxWindow* w, const wxString& prefix) {
+// 'first' puts the prefix before any the control already has: the tab's name comes before the
+// Mixer strip's, whichever of them is given first ("Mixer, AN 1, Volume").
+void addPrefix(wxWindow* w, const wxString& prefix, bool first = false) {
     if (!w || prefix.empty()) return;
     Prefixed& p = prefixed();
     if (p.win != w) {
@@ -96,7 +98,10 @@ void addPrefix(wxWindow* w, const wxString& prefix) {
     }
     for (const wxString& had : p.prefixes)
         if (had == prefix) return;  // the tab change and the strip both gave it
-    p.prefixes.push_back(prefix);
+    if (first)
+        p.prefixes.insert(p.prefixes.begin(), prefix);
+    else
+        p.prefixes.push_back(prefix);
     setLabel(w, shownLabel(p));
 }
 
@@ -113,7 +118,7 @@ public:
             if (wxGetLocalTimeMillis() > p.until)
                 p = Pending();
             else
-                addPrefix(w, p.text);
+                addPrefix(w, p.text, true);
         }
         return Event_Skip;
     }

@@ -4,6 +4,9 @@
 #include "MainFrame.h"
 
 #include <wx/choice.h>
+#include <wx/menu.h>
+
+#include <vector>
 #include <wx/timer.h>
 
 #include <cstdio>
@@ -13,7 +16,8 @@ wxIMPLEMENT_APP(App);
 namespace {
 
 // Testing aid: TOTALMIX_TAB_WALK=<steps> starts at the Mixer tab's Submix list, moves the focus
-// forward that many times as Tab does, then uses Mixer > Go to Strip > Strip 3 three ways. It
+// forward that many times as Tab does, then uses Mixer > Go to Strip > Strip 3 three ways, then
+// goes to each tab with View > 1 to 6 and back to the Mixer. It
 // prints each focused control and what the screen reader is given for it to stderr, and closes
 // the app.
 // It shows the tab order without a screen reader or screen access. On macOS, start the app with
@@ -70,6 +74,26 @@ void tabWalk(wxFrame* frame, long steps) {
         if (wxWindow* f = wxWindow::FindFocus()) f->Navigate(wxNavigationKeyEvent::IsForward);
         go("Go to strip 3 from inside it");
         go("Go to strip 3 when there");
+    }
+    // View > 1 to 6 (Alt+1 to Alt+6): every other tab, then back to the Mixer. The tab's name
+    // should come before the control's. (Alt+2 from a Mixer strip opens that channel's settings.)
+    if (wxMenuBar* bar = frame->GetMenuBar()) {
+        const int viewIndex = bar->FindMenu("View");
+        wxMenu* view = viewIndex == wxNOT_FOUND ? nullptr : bar->GetMenu(viewIndex);
+        std::vector<wxMenuItem*> tabs;
+        if (view)
+            for (wxMenuItem* item : view->GetMenuItems())
+                if (!item->IsSeparator() && wxIsdigit(item->GetItemLabelText()[0])) tabs.push_back(item);
+        std::vector<size_t> order;
+        for (size_t i = 1; i < tabs.size(); ++i) order.push_back(i);
+        if (!tabs.empty()) order.push_back(0);
+        for (size_t i : order) {
+            frame->ProcessCommand(tabs[i]->GetId());
+            wxTheApp->Yield(true);
+            wxWindow* f = wxWindow::FindFocus();
+            std::fprintf(stderr, "Tab %s: %s: %s\n", tabs[i]->GetItemLabelText().utf8_str().data(),
+                         describe(f).utf8_str().data(), a11y::spokenText(f).utf8_str().data());
+        }
     }
     std::fflush(stderr);
     frame->Close(true);
