@@ -281,6 +281,9 @@ void setGroupLabel(wxWindow* group, const wxString& label) {
     if (group->GetLabel() != shown) group->SetLabel(shown);
 }
 
+// JAWS and NVDA say the label of a group box the focus moves into.
+void groupEntered(wxWindow*, const wxString&) {}
+
 bool prefixNextFocus(const wxString& prefix, int ms) {
     FocusPrefix& p = focusPrefix();
     p = FocusPrefix();

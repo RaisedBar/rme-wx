@@ -124,6 +124,28 @@ MixerPanel::MixerPanel(wxWindow* parent, AppContext& ctx, int bankSize) : wxPane
     main->Add(middle, 1, wxEXPAND);
     SetSizer(main);
     applyRow();
+    Bind(wxEVT_CHILD_FOCUS, &MixerPanel::onChildFocus, this);
+}
+
+void MixerPanel::onChildFocus(wxChildFocusEvent& e) {
+    e.Skip();
+    wxWindow* focus = wxWindow::FindFocus();
+    int strip = 0;
+    for (const auto& s : strips_)
+        if (focus && s->box->GetStaticBox()->IsDescendant(focus)) strip = s->n;
+    if (strip == focusedStrip_) return;
+    focusedStrip_ = strip;
+    if (strip) a11y::groupEntered(focus, displayName(*strips_[strip - 1]));
+}
+
+wxString MixerPanel::stripDisplayName(int n) const {
+    if (n < 1 || n > static_cast<int>(strips_.size())) return {};
+    return displayName(*strips_[n - 1]);
+}
+
+bool MixerPanel::stripHolds(int n, const wxWindow* w) const {
+    if (!w || n < 1 || n > static_cast<int>(strips_.size())) return false;
+    return strips_[n - 1]->box->GetStaticBox()->IsDescendant(const_cast<wxWindow*>(w));
 }
 
 MixerPanel::~MixerPanel() {
@@ -263,6 +285,7 @@ void MixerPanel::destroyStrips() {
         s->panel->Destroy();  // also removes it from stripsSizer_
     }
     strips_.clear();
+    focusedStrip_ = 0;
 }
 
 void MixerPanel::setBankSize(int bankSize) {
@@ -343,6 +366,7 @@ void MixerPanel::applyRow() {
 void MixerPanel::selectRow(int row) { bus_->select(row); }
 
 void MixerPanel::rememberFocus(wxWindow* w) {
+    focusedStrip_ = 0;  // coming back into a strip says its name again
     if (!w) w = wxWindow::FindFocus();
     if (w && IsDescendant(w)) lastFocus_ = w;
 }

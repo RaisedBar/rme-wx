@@ -19,15 +19,21 @@ void setValue(wxWindow* w, const wxString& value);
 // A trackbar tells screen readers its value changed before it tells the program it moved, so a
 // stored value would still be the old one when JAWS reads it. Elsewhere setValue is used.
 void setValueSource(wxWindow* w, std::function<wxString()> source);
-// Windows: the next control to get the focus, within 'ms', says 'prefix' before its name
-// ("Control Room, Main out volume"), for as long as it keeps the focus within that time. The
-// screen reader's own focus speech then says it, in order; a separate announcement made at the
-// same time is cut off by the focus speech. Returns false where this is not supported.
+// Windows and macOS: the next control to get the focus, within 'ms', says 'prefix' before its
+// name ("Control Room, Main out volume"), for as long as it keeps the focus within that time
+// (macOS: until it loses the focus). The screen reader's own focus speech then says it, in order;
+// a separate announcement made at the same time is cut off by the focus speech. Returns false
+// where this is not supported.
 bool prefixNextFocus(const wxString& prefix, int ms = 1500);
 // Windows: call once the focus has moved, with the window that had it before. JAWS says the label
 // of a group box the focus goes into before the control's name (only of the box the control is
 // directly in), so the prefix goes into that label until it runs out ("Mixer, AN 1").
 void prefixGroupEntered(wxWindow* before);
+// The focus has just moved into a group box named 'name' (a Mixer strip) from outside it.
+// Windows screen readers say the group box's label themselves, so this does nothing there.
+// VoiceOver does not, so on macOS the focused control says the name before its own until it
+// loses the focus ("AN 1, Volume").
+void groupEntered(wxWindow* focus, const wxString& name);
 // Sets a group box's label without disturbing a prefix it carries at the moment, and only if it
 // changes: changing a label makes screen readers hear of a name change.
 void setGroupLabel(wxWindow* group, const wxString& label);

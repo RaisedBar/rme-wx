@@ -3,6 +3,11 @@
 #include "Accessibility.h"
 
 #include <wx/control.h>
+#include <wx/eventfilter.h>
+#include <wx/time.h>
+#include <wx/weakref.h>
+
+#include <vector>
 
 #import <AppKit/AppKit.h>
 
@@ -36,10 +41,103 @@ void apply(wxWindow* w, F f) {
     }
 }
 
+void setLabel(wxWindow* w, const wxString& label) {
+    apply(w, [&](id v) { [v setAccessibilityLabel:toNS(label)]; });
+}
+
+// ---- Focus prefixes -----------------------------------------------------------------------
+// VoiceOver reads a control's label when it gets the focus. To have it say something first (the
+// tab, the Mixer strip), the label of the control that has the focus carries prefixes until the
+// focus leaves it: "Mixer, AN 1, Volume". The label is set while the control takes the focus,
+// before VoiceOver asks for it.
+
+// The control whose label carries prefixes, the label it had before, and the prefixes.
+struct Prefixed {
+    wxWeakRef<wxWindow> win;
+    wxString label;
+    std::vector<wxString> prefixes;
+};
+Prefixed& prefixed() {
+    static Prefixed p;
+    return p;
+}
+
+// prefixNextFocus: what the next control to get the focus says first, and until when.
+struct Pending {
+    wxString text;
+    wxLongLong until = 0;
+};
+Pending& pending() {
+    static Pending p;
+    return p;
+}
+
+wxString shownLabel(const Prefixed& p) {
+    wxString s;
+    for (const wxString& prefix : p.prefixes) s += prefix + ", ";
+    return s + p.label;
+}
+
+void restorePrefixed() {
+    Prefixed& p = prefixed();
+    if (p.win) setLabel(p.win, p.label);
+    p = Prefixed();
+}
+
+void addPrefix(wxWindow* w, const wxString& prefix) {
+    if (!w || prefix.empty()) return;
+    Prefixed& p = prefixed();
+    if (p.win != w) {
+        restorePrefixed();
+        NSView* v = (NSView*)w->GetHandle();
+        NSString* own = v ? [v accessibilityLabel] : nil;
+        p.win = w;
+        p.label = own.length ? wxString::FromUTF8([own UTF8String]) : wxControl::RemoveMnemonics(w->GetLabel());
+    }
+    for (const wxString& had : p.prefixes)
+        if (had == prefix) return;  // the tab change and the strip both gave it
+    p.prefixes.push_back(prefix);
+    setLabel(w, shownLabel(p));
+}
+
+// Sees every focus change in the app: takes the prefixes off the control that had the focus and
+// gives the pending prefix to the one that gets it.
+class FocusFilter : public wxEventFilter {
+public:
+    int FilterEvent(wxEvent& event) override {
+        if (event.GetEventType() != wxEVT_SET_FOCUS) return Event_Skip;
+        auto* w = wxDynamicCast(event.GetEventObject(), wxWindow);
+        if (prefixed().win && prefixed().win != w) restorePrefixed();
+        Pending& p = pending();
+        if (!p.text.empty()) {
+            if (wxGetLocalTimeMillis() > p.until)
+                p = Pending();
+            else
+                addPrefix(w, p.text);
+        }
+        return Event_Skip;
+    }
+};
+
+void installFocusFilter() {
+    static FocusFilter* filter = [] {
+        auto* f = new FocusFilter();
+        wxEvtHandler::AddFilter(f);
+        return f;
+    }();
+    (void)filter;
+}
+
 }  // namespace
 
 void setName(wxWindow* w, const wxString& name) {
-    apply(w, [&](id v) { [v setAccessibilityLabel:toNS(name)]; });
+    Prefixed& p = prefixed();
+    if (w && p.win == w) {  // keep the prefixes until the focus leaves
+        p.label = name;
+        setLabel(w, shownLabel(p));
+        return;
+    }
+    setLabel(w, name);
 }
 
 void setDescription(wxWindow* w, const wxString& description) {
@@ -55,13 +153,38 @@ void setValue(wxWindow* w, const wxString& value) {
 // VoiceOver reads the value description, which setValue keeps up to date.
 void setValueSource(wxWindow*, std::function<wxString()>) {}
 
-bool prefixNextFocus(const wxString&, int) { return false; }
+bool prefixNextFocus(const wxString& prefix, int ms) {
+    installFocusFilter();
+    Pending& p = pending();
+    p.text = prefix;
+    p.until = wxGetLocalTimeMillis() + ms;
+    return true;
+}
+
+// The focused control's label carries the prefix, so VoiceOver says it even in a group box.
 void prefixGroupEntered(wxWindow*) {}
+
+void groupEntered(wxWindow* focus, const wxString& name) {
+    installFocusFilter();
+    addPrefix(focus, name);
+}
 void setGroupLabel(wxWindow* group, const wxString& label) {
     if (group && group->GetLabel() != label) group->SetLabel(label);
 }
 
-wxString spokenText(wxWindow* w) { return w ? wxControl::RemoveMnemonics(w->GetLabel()) : wxString(); }
+// The label and value text VoiceOver is given (on the cell, for cell-based controls).
+wxString spokenText(wxWindow* w) {
+    if (!w) return {};
+    NSView* v = (NSView*)w->GetHandle();
+    id element = v;
+    if ([v isKindOfClass:[NSControl class]] && [[(NSControl*)v cell] isAccessibilityElement])
+        element = [(NSControl*)v cell];
+    NSString* label = [element accessibilityLabel];
+    wxString s = label.length ? wxString::FromUTF8([label UTF8String]) : wxControl::RemoveMnemonics(w->GetLabel());
+    NSString* value = [element accessibilityValueDescription];
+    if (value.length) s += " " + wxString::FromUTF8([value UTF8String]);
+    return s;
+}
 
 void setGraphic(wxWindow* w, const wxString& name, const wxString& value) {
     apply(w, [&](id v) {

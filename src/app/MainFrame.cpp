@@ -416,11 +416,24 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         const int n = e.GetId() - ID_Strip1 + 1;
         wxWindow* target = mixer_->stripControl(n);
-        if (target) mixer_->rememberFocus(target);
-        if (!ensureMixer() && target) target->SetFocus();
-        if (!target)
+        if (!target) {
             announceStatus(wxString::Format("There is no strip %d: the bank has %d. TotalMix > OSC Settings (Ctrl+M) "
                                             "sets the faders per bank.", n, mixer_->bankSize()), false);
+            return;
+        }
+        // The strip's name is said first. Going into another strip, the screen reader says it
+        // (Windows) or the Mixer does (MixerPanel::onChildFocus); within the same strip the
+        // screen reader does not, so the control's name carries it.
+        wxWindow* before = wxWindow::FindFocus();
+        const wxString name = mixer_->stripDisplayName(n);
+        mixer_->rememberFocus(target);
+        if (ensureMixer()) return;  // the tab change focuses it, saying "Mixer" and the strip
+        if (before == target) {
+            a11y::announce(target, name);  // no focus change for the screen reader to speak
+            return;
+        }
+        if (mixer_->stripHolds(n, before)) a11y::prefixNextFocus(name, 700);
+        target->SetFocus();
     }, ID_Strip1, ID_Strip8);
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
         const int t = e.GetId() - ID_Page1 + 1;

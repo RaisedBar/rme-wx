@@ -51,6 +51,10 @@ public:
     void focusSubmix();
     // Focus the first control of strip 'n' (1-based) in tab order. False if the bank has no such strip.
     bool focusStrip(int n);
+    // The name strip 'n' (1-based) is shown with: the channel name, else "Channel n".
+    wxString stripDisplayName(int n) const;
+    // Whether 'w' is in strip 'n' (1-based).
+    bool stripHolds(int n, const wxWindow* w) const;
     // Channel names of the strips in the bank shown (empty where TotalMix sent none).
     std::vector<wxString> stripNames() const;
     // Level of the strip that contains 'focus' (empty if the focus is not in a strip).
@@ -90,6 +94,9 @@ private:
     void fillSubmixList();
     void applyChannelLimit();
     void onSubmixName(const std::string& text);
+    // Says the strip's name when the focus moves into a different strip (a11y::groupEntered).
+    void onChildFocus(wxChildFocusEvent& e);
+    int focusedStrip_ = 0;  // 1-based strip the focus was last in, 0 if none
 
     AppContext& ctx_;
     std::unique_ptr<BusSelector> bus_;

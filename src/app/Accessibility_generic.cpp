@@ -19,6 +19,7 @@ void setValueSource(wxWindow*, std::function<wxString()>) {}
 
 bool prefixNextFocus(const wxString&, int) { return false; }
 void prefixGroupEntered(wxWindow*) {}
+void groupEntered(wxWindow*, const wxString&) {}
 void setGroupLabel(wxWindow* group, const wxString& label) {
     if (group && group->GetLabel() != label) group->SetLabel(label);
 }
