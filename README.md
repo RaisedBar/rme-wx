@@ -560,4 +560,5 @@ find all of this.
 
 ## Licence
 
-MIT, see `LICENSE`. RME and TotalMix are trademarks of RME Audio. This project is not affiliated with RME.
+MIT, see `LICENSE`. The licences of what is inside the program, such as NVDA's controller client and wxWidgets, are under
+Help > Licences on Windows and in `third_party/LICENCES.txt`, which is also in the zips. RME and TotalMix are trademarks of RME Audio. This project is not affiliated with RME.

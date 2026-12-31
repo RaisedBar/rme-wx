@@ -90,6 +90,7 @@
     <ClCompile Include="VoiceSettingsDialog.cpp" />
     <ClCompile Include="RenameChannelDialog.cpp" />
     <ClCompile Include="CopySubmixDialog.cpp" />
+    <ClCompile Include="LicencesDialog.cpp" />
     <ClCompile Include="MirrorSubmixDialog.cpp" />
     <ClCompile Include="FeedbackPairsDialog.cpp" />
     <ClCompile Include="SurfaceSettingsDialog.cpp" />
@@ -115,6 +116,7 @@
     <ClInclude Include="VoiceSettingsDialog.h" />
     <ClInclude Include="RenameChannelDialog.h" />
     <ClInclude Include="CopySubmixDialog.h" />
+    <ClInclude Include="LicencesDialog.h" />
     <ClInclude Include="MirrorSubmixDialog.h" />
     <ClInclude Include="FeedbackPairsDialog.h" />
     <ClInclude Include="SurfaceSettingsDialog.h" />

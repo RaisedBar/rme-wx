@@ -63,7 +63,7 @@ jobs:
           dir="TotalMixAccess-$version-windows-x64"
           mkdir "$dir"
           cp build/win/Release/TotalMixAccess.exe README.md LICENSE "$dir/"
-          cp third_party/nvda-controller-client/license.txt "$dir/nvdaControllerClient license.txt"
+          cp third_party/LICENCES.txt "$dir/"
           7z a "$dir.zip" "$dir"
 
       - uses: actions/upload-artifact@v4
@@ -122,7 +122,7 @@ jobs:
                -output "$bin"
           lipo -info "$bin"
           codesign --force --deep --sign - "$app"
-          cp README.md LICENSE "$dir/"
+          cp README.md LICENSE third_party/LICENCES.txt "$dir/"
           ditto -c -k --keepParent "$dir" "$dir.zip"
 
       - uses: actions/upload-artifact@v4
@@ -135,6 +135,8 @@ jobs:
     needs: [windows, macos]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4  # for RELEASE-NOTES.md
+
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
@@ -143,16 +145,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<'EOF'
-          TotalMix Access, an accessible OSC remote for RME TotalMix FX.
-
-          **Windows 10 or 11 (x64):** unzip `windows-x64.zip` and run `TotalMixAccess.exe`. There is no installer: the program is that one file, which you can keep anywhere. Settings are saved in `%APPDATA%\TotalMixAccess\settings.xml`.
-
-          **JAWS users:** no settings files or scripts are needed any more. If you copied `TotalMixAccess.jcf`, `.jkm`, `.jss` and `.jsb` into your JAWS settings folder for an earlier version, delete them, unless you added something of your own.
-
-          **macOS 11 or later (Apple silicon and Intel):** unzip and move `TotalMix Access.app` wherever you like. The app is not notarized, so the first time, Control-click it and choose Open, or run `xattr -dr com.apple.quarantine "TotalMix Access.app"`.
-
-          See the README in each zip for setting up OSC in TotalMix FX.
-          EOF
           gh release create "$GITHUB_REF_NAME" TotalMixAccess-*.zip \
-            --repo "$GITHUB_REPOSITORY" --title "TotalMix Access ${GITHUB_REF_NAME#v}" --notes-file notes.md
+            --repo "$GITHUB_REPOSITORY" --title "TotalMix Access ${GITHUB_REF_NAME#v}" --notes-file RELEASE-NOTES.md

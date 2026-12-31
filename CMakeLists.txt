@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.21)
 
-project(TotalMixAccess VERSION 0.3.0 LANGUAGES CXX)
+project(TotalMixAccess VERSION 0.4.0 LANGUAGES CXX)
 if(APPLE)
     enable_language(OBJCXX)
 endif()
@@ -85,6 +85,7 @@ set(APP_SOURCES
     src/app/NoiseCheckDialog.cpp src/app/NoiseCheckDialog.h
     src/app/VoiceSettingsDialog.cpp src/app/VoiceSettingsDialog.h
     src/app/RenameChannelDialog.cpp src/app/RenameChannelDialog.h
+    src/app/LicencesDialog.cpp src/app/LicencesDialog.h
     src/app/CopySubmixDialog.cpp src/app/CopySubmixDialog.h
     src/app/MirrorSubmixDialog.cpp src/app/MirrorSubmixDialog.h
     src/app/FeedbackPairsDialog.cpp src/app/FeedbackPairsDialog.h

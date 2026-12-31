@@ -25,6 +25,7 @@
 #include "PortCheck.h"
 #include "RenameChannelDialog.h"
 #include "CopySubmixDialog.h"
+#include "LicencesDialog.h"
 #include "MirrorSubmixDialog.h"
 #include "SurfaceSettingsDialog.h"
 #include "VoiceCommand.h"
@@ -96,6 +97,7 @@ enum {
     ID_RenameChannel,
     ID_CopySubmix,
     ID_UndoCopySubmix,
+    ID_Licences,
     ID_MirrorSubmix,
     ID_RemoveMirror,
     ID_GoSubmix,
@@ -351,6 +353,9 @@ void MainFrame::buildMenu() {
     help->Append(ID_Shortcuts, "&Keyboard Shortcuts\tShift+F1");
     help->Append(ID_VoiceCommands, "&Voice Commands");
     help->Append(ID_SurfaceHelp, "Control &Surfaces");
+#ifdef __WXMSW__
+    help->Append(ID_Licences, "&Licences...");  // on macOS they are a file in the zip
+#endif
     help->Append(wxID_ABOUT, "&About");
 
     auto* bar = new wxMenuBar;
@@ -482,10 +487,11 @@ void MainFrame::buildMenu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { showVoiceCommands(); }, ID_VoiceCommands);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { showSurfaceSettings(); }, ID_SurfaceSettings);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { showSurfaceHelp(); }, ID_SurfaceHelp);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { showLicences(this); }, ID_Licences);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         wxAboutDialogInfo info;
         info.SetName(kAppTitle);
-        info.SetVersion("0.3.0");
+        info.SetVersion("0.4.0");
         info.SetDescription("An accessible remote control for RME TotalMix FX, using its OSC interface.\n"
                             "Built with wxWidgets. Based on RME's OSC table for TotalMix FX 1.96.");
         info.SetCopyright("(c) 2026 Raised Bar. MIT License.");

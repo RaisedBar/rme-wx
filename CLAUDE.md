@@ -163,3 +163,13 @@ F1 help was not read by JAWS: the dialog focused the web view's outer window bef
 - Tested against the simulated TotalMix FX, which has pages 2 to 4 for this; its echo delay has another range on purpose.
   The owner tried it with the real TotalMix FX and JAWS, without any JAWS files, the same day: all good. So the JAWS
   files (the folder `jaws`) were removed; 5f24fe6 is the last commit that has them.
+
+## Releases
+
+- For a new version: change it in `CMakeLists.txt` (project VERSION) and `MainFrame.cpp` (SetVersion), and rewrite `RELEASE-NOTES.md`,
+  which becomes the text of the GitHub release. The owner reads the notes first. Then a manual run of the Release workflow as a
+  trial, as macOS cannot be built or tested on the Windows machines, and only then the tag `v<version>`, which publishes.
+- `third_party/LICENCES.txt` is shown by Help > Licences. It lists what is linked into the Windows program (wxWidgets and the
+  libraries it uses). Bring it up to date when a library is added or updated.
+- 0.4.0 was prepared on 31 December 2026 on the branch release-0.4.0. The owner tried the Windows version with JAWS and read the
+  release notes: all good. Still to do then: the trial build, the Mac version, the tag.

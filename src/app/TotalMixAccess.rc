@@ -5,3 +5,6 @@
 
 // NVDA's controller client, kept inside the program so that it is one file (Announce_msw.cpp).
 NVDACONTROLLERCLIENT RCDATA "../../third_party/nvda-controller-client/x64/nvdaControllerClient.dll"
+
+// Help > Licences (LicencesDialog.cpp).
+LICENCES RCDATA "../../third_party/LICENCES.txt"
