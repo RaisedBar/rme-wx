@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "AppContext.h"
+#include "RenameChannelDialog.h"
 #include "ChangeAnnouncer.h"
 #include "CommandSequencer.h"
 #include "Link.h"
@@ -72,6 +73,17 @@ private:
     void learnChannelNames();
     void learnSubmixNames();
     void learnSubmixNamesOnce();
+    void copySubmix();
+    void undoCopySubmix();
+    void changeMirror(bool remove);
+    // Text to add to a question if 'send' is an effect send in Feedback Pairs; empty otherwise.
+    wxString feedbackWarning(const std::string& send) const;
+    // For the commands that work through a Quick Workspace. Each shows its own error message.
+    bool findQuickWorkspaces(const wxString& title, const wxString& action, wxString& folder,
+                             std::vector<RenameChannelDialog::Slot>& slots);
+    bool workspaceIsCurrent(const std::string& doc, int slot, const wxString& title, const wxString& again);
+    bool replaceWorkspace(const wxString& path, const std::string& doc, const wxString& title, const wxString& failed);
+    bool readyForCopy();
     void saveLayout();  // what the submix scan learned, into settings.xml
     void checkNoise();
     void checkClipping();
@@ -165,6 +177,7 @@ private:
         int offset = -1;    // Channel Settings: the channel's strip offset in that bank
         int slot = 0;
         wxString oldName, newName, backup;
+        wxString done;  // another command than Rename Channel: what to say at the end
         wxWeakRef<wxWindow> focus;
     };
     std::optional<PendingRename> rename_;

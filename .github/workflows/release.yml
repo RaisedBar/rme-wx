@@ -1,4 +1,4 @@
-# Builds Windows (installer and portable zip) and macOS releases of TotalMix Access.
+# Builds Windows (portable zip) and macOS releases of TotalMix Access.
 #
 #   Push a tag v*  -> builds both platforms and publishes a GitHub release with them.
 #   Manual run     -> builds both platforms and keeps them as workflow artifacts.
@@ -62,19 +62,14 @@ jobs:
           version=$(sed -nE 's/^project\(TotalMixAccess VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
           dir="TotalMixAccess-$version-windows-x64"
           mkdir "$dir"
-          cp build/win/Release/TotalMixAccess.exe build/win/Release/nvdaControllerClient.dll README.md LICENSE jaws/TotalMixAccess.jcf jaws/TotalMixAccess.jkm jaws/TotalMixAccess.jss jaws/TotalMixAccess.jsb "$dir/"
+          cp build/win/Release/TotalMixAccess.exe README.md LICENSE jaws/TotalMixAccess.jcf jaws/TotalMixAccess.jkm jaws/TotalMixAccess.jss jaws/TotalMixAccess.jsb "$dir/"
           cp third_party/nvda-controller-client/license.txt "$dir/nvdaControllerClient license.txt"
           7z a "$dir.zip" "$dir"
-
-      - name: Installer
-        run: tools/make-installer.ps1 -BinDir build/win/Release -OutputDir .
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: |
-            TotalMixAccess-*-windows-x64.zip
-            TotalMixAccess-*-setup.exe
+          path: TotalMixAccess-*-windows-x64.zip
 
   macos:
     runs-on: macos-15
@@ -151,13 +146,13 @@ jobs:
           cat > notes.md <<'EOF'
           TotalMix Access, an accessible OSC remote for RME TotalMix FX.
 
-          **Windows 10 or 11 (x64):** run `TotalMixAccess-<version>-setup.exe`. It installs for you alone without asking for administrator rights (or for all users, if you choose), adds a Start menu shortcut, and can copy the JAWS settings and scripts into your JAWS settings folders. Or unzip the portable `windows-x64.zip` and run `TotalMixAccess.exe`, keeping `nvdaControllerClient.dll` next to it so NVDA can speak while the app is in the background. Settings are saved in `%APPDATA%\TotalMixAccess\settings.xml`.
+          **Windows 10 or 11 (x64):** unzip `windows-x64.zip` and run `TotalMixAccess.exe`. There is no installer: the program is that one file, which you can keep anywhere. Settings are saved in `%APPDATA%\TotalMixAccess\settings.xml`.
 
-          **JAWS users of the portable zip:** copy `TotalMixAccess.jcf` into your JAWS settings folder (see the README), or JAWS reads the faders as percentages instead of dB. Copy `TotalMixAccess.jkm` there too, or JAWS reads a word each time Ctrl+Left or Ctrl+Right changes the bank, and `TotalMixAccess.jss` and `TotalMixAccess.jsb`, or JAWS says the previous value when an arrow key moves a fader.
+          **JAWS users:** volumes and pan need nothing extra. For the other sliders, copy `TotalMixAccess.jcf`, `TotalMixAccess.jss` and `TotalMixAccess.jsb` into your JAWS settings folder (see the README), or JAWS reads them as percentages. Copy `TotalMixAccess.jkm` there too if JAWS reads something each time Ctrl+Left or Ctrl+Right changes the bank.
 
           **macOS 11 or later (Apple silicon and Intel):** unzip and move `TotalMix Access.app` wherever you like. The app is not notarized, so the first time, Control-click it and choose Open, or run `xattr -dr com.apple.quarantine "TotalMix Access.app"`.
 
           See the README in each zip for setting up OSC in TotalMix FX.
           EOF
-          gh release create "$GITHUB_REF_NAME" TotalMixAccess-*.zip TotalMixAccess-*-setup.exe \
+          gh release create "$GITHUB_REF_NAME" TotalMixAccess-*.zip \
             --repo "$GITHUB_REPOSITORY" --title "TotalMix Access ${GITHUB_REF_NAME#v}" --notes-file notes.md

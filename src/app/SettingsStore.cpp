@@ -4,6 +4,7 @@
 #include <wx/filename.h>
 #include <wx/log.h>
 #include <wx/stdpaths.h>
+#include <wx/utils.h>
 #include <wx/xml/xml.h>
 
 #include <algorithm>
@@ -72,6 +73,9 @@ void addComment(wxXmlNode* parent, const wxString& text) {
 }  // namespace
 
 wxString SettingsStore::filePath() {
+    // Testing aid: another settings file, so that a test leaves the user's settings and mix alone.
+    wxString other;
+    if (wxGetEnv("TOTALMIX_SETTINGS", &other) && !other.empty()) return other;
     wxFileName fn(wxStandardPaths::Get().GetUserDataDir(), "settings.xml");
     return fn.GetFullPath();
 }

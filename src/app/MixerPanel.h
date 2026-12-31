@@ -48,6 +48,7 @@ public:
     // picks, so the screen reader hears one focus change, not the first control's and then that.
     void SetFocus() override { takeFocus(); }
     // Focus the Submix list.
+    const wxString& submixShown() const { return submixName_; }
     void focusSubmix();
     // Focus the first control of strip 'n' (1-based) in tab order. False if the bank has no such strip.
     bool focusStrip(int n);

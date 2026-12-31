@@ -122,6 +122,7 @@ void CommandSequencer::fail(const std::string& text) {
     failed_ = true;
     noiseListening_ = false;
     distRunning_ = false;
+    cpPhase_ = CopyPhase::Reading;
     result_ = text;
     ops_.clear();
     inserted_.clear();
@@ -139,6 +140,13 @@ void CommandSequencer::cancel(int userPageAfter) {
         inserted_.clear();
         result_ = "Distortion test stopped. The faders are back as they were";
         distRestore();
+        return;
+    }
+    if (cpPhase_ == CopyPhase::Restoring) return;
+    if (cpPhase_ == CopyPhase::Writing) {  // never leave half a mix
+        ops_.clear();
+        inserted_.clear();
+        cpRestore("Copy stopped", false);
         return;
     }
     fail("Cancelled");
@@ -1088,6 +1096,290 @@ void CommandSequencer::finishClipScan() {
                 break;
             }
     restoreRowAndBank([this]() { restorePage(1); });
+}
+
+// ---- Submix copy ---------------------------------------------------------------------------
+//
+// On page 1 the Inputs and Playbacks faders and pans are the ones of the submix selected. TotalMix FX has no
+// message for its own Copy Submix, so this walks through both rows, bank by bank: it reads 'from', reads
+// 'to', writes 'to' and reads it again. The strips are known by row, bank and place, since names can repeat;
+// the names must still be the same when writing.
+
+namespace {
+constexpr float kSameVolume = 0.003f, kSamePan = 0.01f;  // TotalMix FX rounds what it is sent
+}
+
+bool CommandSequencer::startSubmixCopy(const Submix& from, const Submix& to, int userPage, int64_t /*nowMs*/,
+                                       std::string& error) {
+    auto known = [this](const Submix& s) {
+        return std::any_of(submixes_.begin(), submixes_.end(),
+                           [&](const Submix& k) { return k.index == s.index && k.name == s.name; });
+    };
+    if (!known(from) || !known(to)) {
+        error = "That submix is not known. Choose Mixer > Learn Submix Names, then try again.";
+        return false;
+    }
+    if (from.index == to.index) {
+        error = "Choose two different submixes.";
+        return false;
+    }
+    if (!startScan(userPage, error)) return false;
+    cpFrom_ = from;
+    cpTo_ = to;
+    cpUndoing_ = false;
+    cpBegin();
+    return true;
+}
+
+bool CommandSequencer::startSubmixUndo(int userPage, int64_t /*nowMs*/, std::string& error) {
+    if (!canUndoCopy()) {
+        error = "There is no submix copy to undo.";
+        return false;
+    }
+    if (std::none_of(submixes_.begin(), submixes_.end(), [this](const Submix& k) {
+            return k.index == cpUndoTo_.index && k.name == cpUndoTo_.name;
+        })) {
+        error = "The submix " + cpUndoTo_.name + " is no longer known, so its old mix cannot be put back.";
+        return false;
+    }
+    if (!startScan(userPage, error)) return false;
+    cpTo_ = cpUndoTo_;
+    cpSource_ = cpUndo_;
+    cpUndoing_ = true;
+    cpBegin();
+    return true;
+}
+
+void CommandSequencer::cpBegin() {
+    cpPhase_ = CopyPhase::Reading;
+    cpBefore_ = cpAfter_ = Mix();
+    if (!cpUndoing_) cpSource_ = Mix();
+    recordOriginal([this]() {
+        if (const Rx* trim = received("/1/trim"); trim && trim->hasNumber && trim->number > 0.5f) {
+            cpProblem("Trim gains is on in TotalMix FX, so moving one fader would move others. Turn it off first");
+            return;
+        }
+        if (cpUndoing_)
+            cpReadTarget();
+        else
+            cpWalkIn(cpFrom_, cpRecord(cpSource_), [this]() { cpReadTarget(); });
+    });
+}
+
+void CommandSequencer::cpReadTarget() {
+    cpWalkIn(cpTo_, cpRecord(cpBefore_), [this]() {
+        size_t strips = 0;
+        for (int row = 0; row < 2; ++row) {
+            const MixRow &a = cpSource_.rows[row], &b = cpBefore_.rows[row];
+            bool same = a.size() == b.size();
+            for (size_t k = 0; same && k < a.size(); ++k) {
+                same = a[k].size() == b[k].size();
+                for (size_t i = 0; same && i < a[k].size(); ++i) same = a[k][i].name == b[k][i].name;
+                strips += a[k].size();
+            }
+            if (!same) {
+                cpProblem("The channels changed while the mixes were being read");
+                return;
+            }
+        }
+        if (strips == 0) {
+            cpProblem("TotalMix FX sent no channels");
+            return;
+        }
+        cpPhase_ = CopyPhase::Writing;
+        cpWalk(cpWrite(cpSource_), [this]() {
+            cpWalk(cpRecord(cpAfter_), [this]() {
+                int different = 0;
+                for (int row = 0; row < 2; ++row)
+                    for (size_t k = 0; k < cpSource_.rows[row].size() && k < cpAfter_.rows[row].size(); ++k) {
+                        const auto &a = cpSource_.rows[row][k], &b = cpAfter_.rows[row][k];
+                        for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+                            if (std::abs(a[i].volume - b[i].volume) > kSameVolume ||
+                                (a[i].hasPan && b[i].hasPan && std::abs(a[i].pan - b[i].pan) > kSamePan))
+                                ++different;
+                    }
+                const std::string done = cpUndoing_ ? "The mix of " + cpTo_.name + " is back as it was before the copy"
+                                                    : "Copied the mix of " + cpFrom_.name + " to " + cpTo_.name;
+                if (cpUndoing_ && different == 0) {
+                    cpUndoTo_ = Submix();
+                } else if (!cpUndoing_) {
+                    cpUndoTo_ = cpTo_;
+                    cpUndo_ = cpBefore_;
+                }
+                if (different == 0)
+                    cpFinish(done, true);
+                else
+                    cpFinish(done + ", but " + std::to_string(different) +
+                                 (different == 1 ? " channel does" : " channels do") +
+                                 " not match. A fader group in TotalMix FX may have moved them",
+                             false);
+            });
+        });
+    });
+}
+
+void CommandSequencer::cpWalk(const CopyVisit& visit, std::function<void()> then) { cpWalkIn(cpTo_, visit, then); }
+
+void CommandSequencer::cpWalkIn(const Submix& s, const CopyVisit& visit, std::function<void()> then) {
+    // Selecting the submix shown gets no answer; cpBank checks which one is shown.
+    sendFloat(kSetSubmix, static_cast<float>(s.index));
+    expect("/1/labelSubmix", kSubmixReplyMs, "", true);
+    wait(kSettleMs);
+    run([this, s, visit, then]() { cpRow(s, 0, visit, then); });
+}
+
+void CommandSequencer::cpRow(const Submix& s, int row, const CopyVisit& visit, std::function<void()> then) {
+    if (row > 1) {
+        then();
+        return;
+    }
+    const uint64_t start = seq_;
+    sendFloat(std::string("/1/") + kBusParams[row], 1.0f);
+    wait(kStepMs);
+    refreshBank([this, s, row, visit, then, start](const std::vector<std::string>& names) {
+        if (!received("/1/trackname1", start)) {
+            cpProblem("TotalMix FX stopped answering");
+            return;
+        }
+        if (names.empty()) {
+            cpRow(s, row + 1, visit, then);  // no channels on this row
+            return;
+        }
+        toFirstBank(0, [this, s, row, visit, then]() {
+            const uint64_t mark = seq_;
+            refreshBank([this, s, row, visit, then, mark](const std::vector<std::string>&) {
+                cpBank(s, row, 0, mark, visit, then);
+            });
+        });
+    });
+}
+
+void CommandSequencer::cpBank(const Submix& s, int row, size_t bank, uint64_t mark, const CopyVisit& visit,
+                              std::function<void()> then) {
+    const Rx* label = received("/1/labelSubmix");
+    const Rx* bus = received(std::string("/1/") + kBusParams[row]);
+    if (!label || label->text != s.name || !bus || bus->number < 0.5f) {
+        cpProblem("TotalMix FX no longer shows the submix " + s.name);
+        return;
+    }
+    std::vector<MixStrip> shown;
+    const auto names = currentBank();
+    for (size_t k = 0; k < names.size(); ++k) {
+        const Rx* v = received("/1/volume" + std::to_string(k + 1), mark);
+        if (!v || !v->hasNumber) {
+            cpProblem("TotalMix FX did not send every fader");
+            return;
+        }
+        MixStrip m;
+        m.name = names[k];
+        m.volume = v->number;
+        if (const Rx* p = received("/1/pan" + std::to_string(k + 1), mark); p && p->hasNumber) {
+            m.hasPan = true;
+            m.pan = p->number;
+        }
+        shown.push_back(m);
+    }
+    if (const std::string wrong = visit(row, bank, shown); !wrong.empty()) {
+        cpProblem(wrong);
+        return;
+    }
+    run([this, s, row, bank, visit, then]() {  // after what 'visit' sent
+        const BankMark before = bankMark();
+        sendFloat("/1/bank+", 1.0f);
+        expect("/1/trackname1", kSubmixReplyMs, "", true);
+        wait(kSettleMs);
+        run([this, s, row, bank, visit, then, before]() {
+            if (!received("/1/trackname1", before.seq))
+                cpProblem("TotalMix FX stopped answering");  // at the end of a row it still sends the page again
+            else if (bankChangedSince(before) && bank + 1 < static_cast<size_t>(kMaxBankPresses))
+                cpBank(s, row, bank + 1, before.seq, visit, then);
+            else
+                cpRow(s, row + 1, visit, then);
+        });
+    });
+}
+
+CommandSequencer::CopyVisit CommandSequencer::cpRecord(Mix& into) {
+    return [&into](int row, size_t, const std::vector<MixStrip>& shown) {
+        into.rows[row].push_back(shown);
+        return std::string();
+    };
+}
+
+CommandSequencer::CopyVisit CommandSequencer::cpWrite(const Mix& from) {
+    return [this, &from](int row, size_t bank, const std::vector<MixStrip>& shown) -> std::string {
+        const std::string moved = "The channels in TotalMix FX changed";
+        if (bank >= from.rows[row].size() || from.rows[row][bank].size() != shown.size()) return moved;
+        const auto& want = from.rows[row][bank];
+        for (size_t k = 0; k < shown.size(); ++k)
+            if (want[k].name != shown[k].name) return moved;
+        run([this, want, shown]() { cpWriteStrip(want, shown, 0); });  // queued, as a problem there drops what follows
+        return {};
+    };
+}
+
+void CommandSequencer::cpWriteStrip(const std::vector<MixStrip>& want, const std::vector<MixStrip>& shown, size_t k) {
+    for (; k < shown.size(); ++k) {
+        const bool pan = want[k].hasPan && shown[k].hasPan && want[k].pan != shown[k].pan;
+        const bool volume = want[k].volume != shown[k].volume;
+        if (!pan && !volume) continue;
+        // Someone may have selected another submix or bank in TotalMix FX since the last strip.
+        const Rx* label = received("/1/labelSubmix");
+        const auto names = currentBank();
+        if (!label || label->text != cpTo_.name || k >= names.size() || names[k] != want[k].name) {
+            cpProblem("TotalMix FX no longer shows the submix " + cpTo_.name + ", or its channels moved");
+            return;
+        }
+        const std::string n = std::to_string(k + 1);
+        if (pan) sendFloat("/1/pan" + n, want[k].pan);
+        if (volume) sendFloat("/1/volume" + n, want[k].volume);
+        wait(kStepMs);
+        run([this, want, shown, k]() { cpWriteStrip(want, shown, k + 1); });
+        return;
+    }
+}
+
+void CommandSequencer::cpProblem(const std::string& what) {
+    ops_.clear();  // whatever was to follow
+    inserted_.clear();
+    if (cpPhase_ == CopyPhase::Reading) {
+        cpFinish(what + ". Nothing was changed", false);
+    } else if (cpPhase_ == CopyPhase::Writing) {
+        cpRestore(what, true);
+    } else {
+        cpUndoTo_ = cpTo_;
+        cpUndo_ = cpBefore_;
+        cpFinish(what + ". The old mix of " + cpTo_.name +
+                     " could not be put back completely. Try Mixer > Undo Copy Submix",
+                 false);
+    }
+}
+
+void CommandSequencer::cpRestore(const std::string& why, bool problem) {
+    cpPhase_ = CopyPhase::Restoring;
+    notice_ = why + ". Putting the old mix of " + cpTo_.name + " back";
+    cpWalk(cpWrite(cpBefore_), [this, why, problem]() {
+        cpFinish(why + ". The mix of " + cpTo_.name + " is as it was before", !problem);
+    });
+}
+
+void CommandSequencer::cpFinish(const std::string& text, bool ok) {
+    for (const Submix& s : submixes_)
+        if (s.name == originalSubmix_) {
+            sendFloat(kSetSubmix, static_cast<float>(s.index));
+            wait(kSettleMs);
+            break;
+        }
+    restoreRowAndBank([this, text, ok]() {
+        restorePage(1);
+        run([this, text, ok]() {
+            cpPhase_ = CopyPhase::Reading;
+            if (ok)
+                result_ = text;
+            else
+                fail(text);
+        });
+    });
 }
 
 // ---- Distortion test -----------------------------------------------------------------------

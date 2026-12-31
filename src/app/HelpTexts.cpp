@@ -173,12 +173,14 @@ wxString keys(const rme::ParamDef& d) {
     switch (d.kind) {
         case Kind::Fader:
             return "Up and Down Arrow change it by 0.5 dB, Page Up and Page Down by 3 dB. Home goes to the maximum, +6 "
-                   "dB, and End to off.";
+                   "dB, and End to off." +
+                   wxString(d.name == "mastervolume" ? "" : " Ctrl+Delete sets it to 0 dB.");
         case Kind::Lin:
         case Kind::Freq:
             if (d.readout == rme::Readout::Selection) return "Up and Down Arrow choose the previous or next setting.";
             if (d.readout == rme::Readout::Pan)
-                return "Left and Right Arrow move it, Page Up and Page Down in bigger steps, Home and End to the ends.";
+                return "Left and Right Arrow move it, Page Up and Page Down in bigger steps, Home and End to the ends. "
+                       "Ctrl+Delete centres it.";
             return "The arrow keys change it a step at a time, Page Up and Page Down in bigger steps, Home and End go to "
                    "the ends.";
         case Kind::Toggle:

@@ -74,6 +74,7 @@ set(APP_SOURCES
     src/app/PagePanel.cpp         src/app/PagePanel.h
     src/app/BusSelector.cpp       src/app/BusSelector.h
     src/app/ParamControls.cpp     src/app/ParamControls.h
+    src/app/ValueList.h
     src/app/ContextHelp.cpp       src/app/ContextHelp.h
     src/app/HelpTexts.cpp
     src/app/OscSettingsDialog.cpp src/app/OscSettingsDialog.h
@@ -83,6 +84,8 @@ set(APP_SOURCES
     src/app/NoiseCheckDialog.cpp src/app/NoiseCheckDialog.h
     src/app/VoiceSettingsDialog.cpp src/app/VoiceSettingsDialog.h
     src/app/RenameChannelDialog.cpp src/app/RenameChannelDialog.h
+    src/app/CopySubmixDialog.cpp src/app/CopySubmixDialog.h
+    src/app/MirrorSubmixDialog.cpp src/app/MirrorSubmixDialog.h
     src/app/FeedbackPairsDialog.cpp src/app/FeedbackPairsDialog.h
     src/app/SurfaceSettingsDialog.cpp src/app/SurfaceSettingsDialog.h
     src/app/MidiPort.h
@@ -115,14 +118,6 @@ if(WIN32)
                 "${TM_WEBVIEW2_LOADER_DIR}/$<$<CONFIG:Debug>:debug/>bin/WebView2Loader.dll"
                 "$<TARGET_FILE_DIR:TotalMixAccess>"
             COMMENT "Copying WebView2Loader.dll")
-    endif()
-    # NVDA's controller client, loaded at run time to speak while the app is in the background.
-    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-        add_custom_command(TARGET TotalMixAccess POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nvda-controller-client/x64/nvdaControllerClient.dll"
-                "$<TARGET_FILE_DIR:TotalMixAccess>"
-            COMMENT "Copying nvdaControllerClient.dll")
     endif()
     # The static wxWebView library asks for WebView2LoaderStatic.lib by name only, so the
     # linker needs vcpkg's lib folder in its search path.

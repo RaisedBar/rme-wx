@@ -29,8 +29,6 @@
     <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
     <WholeProgramOptimization>true</WholeProgramOptimization>
-    <!-- Copy the Visual C++ runtime DLLs next to the exe so the installer can deploy them app-locally. -->
-    <CopyCppRuntimeToOutputDir>true</CopyCppRuntimeToOutputDir>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup Label="Vcpkg">
@@ -43,15 +41,15 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>WXUSINGDLL;__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ResourceCompile>
-      <PreprocessorDefinitions>WXUSINGDLL;__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>ws2_32.lib;oleacc.lib;uiautomationcore.lib;winmm.lib;sapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>ws2_32.lib;oleacc.lib;uiautomationcore.lib;winmm.lib;sapi.lib;comctl32.lib;rpcrt4.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -59,15 +57,15 @@
       <Optimization>MaxSpeed</Optimization>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>WXUSINGDLL;__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ResourceCompile>
-      <PreprocessorDefinitions>WXUSINGDLL;__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>__WXMSW__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>ws2_32.lib;oleacc.lib;uiautomationcore.lib;winmm.lib;sapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>ws2_32.lib;oleacc.lib;uiautomationcore.lib;winmm.lib;sapi.lib;comctl32.lib;rpcrt4.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
     </Link>
@@ -91,6 +89,8 @@
     <ClCompile Include="NoiseCheckDialog.cpp" />
     <ClCompile Include="VoiceSettingsDialog.cpp" />
     <ClCompile Include="RenameChannelDialog.cpp" />
+    <ClCompile Include="CopySubmixDialog.cpp" />
+    <ClCompile Include="MirrorSubmixDialog.cpp" />
     <ClCompile Include="FeedbackPairsDialog.cpp" />
     <ClCompile Include="SurfaceSettingsDialog.cpp" />
     <ClCompile Include="MidiPort_msw.cpp" />
@@ -102,6 +102,7 @@
     <ClInclude Include="PagePanel.h" />
     <ClInclude Include="BusSelector.h" />
     <ClInclude Include="ParamControls.h" />
+    <ClInclude Include="ValueList.h" />
     <ClInclude Include="ContextHelp.h" />
     <ClInclude Include="OscSettingsDialog.h" />
     <ClInclude Include="SettingsStore.h" />
@@ -113,6 +114,8 @@
     <ClInclude Include="NoiseCheckDialog.h" />
     <ClInclude Include="VoiceSettingsDialog.h" />
     <ClInclude Include="RenameChannelDialog.h" />
+    <ClInclude Include="CopySubmixDialog.h" />
+    <ClInclude Include="MirrorSubmixDialog.h" />
     <ClInclude Include="FeedbackPairsDialog.h" />
     <ClInclude Include="SurfaceSettingsDialog.h" />
     <ClInclude Include="MidiPort.h" />
@@ -125,18 +128,5 @@
       <Project>{7A3E5C10-2B4D-4E6F-9A81-3C5D7E9F1A01}</Project>
     </ProjectReference>
   </ItemGroup>
-  <!-- wxWebView's Edge backend (F1 help) loads WebView2Loader.dll at run time, so vcpkg does not copy it.
-       _ZVcpkgCurrentInstalledDir is vcpkg's resolved installed\<triplet> directory. -->
-  <Target Name="CopyWebView2Loader" AfterTargets="Build">
-    <PropertyGroup>
-      <WebView2LoaderDir Condition="'$(Configuration)'=='Debug'">$(_ZVcpkgCurrentInstalledDir)debug\bin\</WebView2LoaderDir>
-      <WebView2LoaderDir Condition="'$(Configuration)'!='Debug'">$(_ZVcpkgCurrentInstalledDir)bin\</WebView2LoaderDir>
-    </PropertyGroup>
-    <Copy SourceFiles="$(WebView2LoaderDir)WebView2Loader.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(WebView2LoaderDir)WebView2Loader.dll')" />
-  </Target>
-  <!-- NVDA's controller client, loaded at run time to speak while the app is in the background. -->
-  <Target Name="CopyNvdaControllerClient" AfterTargets="Build">
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\third_party\nvda-controller-client\x64\nvdaControllerClient.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

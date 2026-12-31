@@ -37,8 +37,37 @@ bool inForeground() {
     return pid == GetCurrentProcessId();
 }
 
-// NVDA's controller client, loaded only from the program's own folder. Returns false if the DLL is
-// missing or NVDA is not running.
+// Loads NVDA's controller client, which is a resource of the program. Windows can only load a DLL from a
+// file, so it is written to a new temporary file, with a name of its own so that no other file can take
+// its place, and deleted when the program ends.
+HMODULE loadNvdaClient() {
+    static struct TempDll {
+        wchar_t path[MAX_PATH] = L"";
+        HMODULE module = nullptr;
+        ~TempDll() {
+            if (module) FreeLibrary(module);
+            if (path[0]) DeleteFileW(path);
+        }
+    } dll;
+    HRSRC found = FindResourceW(nullptr, L"NVDACONTROLLERCLIENT", RT_RCDATA);
+    HGLOBAL data = found ? LoadResource(nullptr, found) : nullptr;
+    const void* bytes = data ? LockResource(data) : nullptr;
+    const DWORD size = found ? SizeofResource(nullptr, found) : 0;
+    wchar_t folder[MAX_PATH] = L"";
+    if (!bytes || !GetTempPathW(MAX_PATH, folder) || !GetTempFileNameW(folder, L"tma", 0, dll.path)) {
+        dll.path[0] = 0;
+        return nullptr;
+    }
+    HANDLE file = CreateFileW(dll.path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return nullptr;
+    DWORD written = 0;
+    const bool ok = WriteFile(file, bytes, size, &written, nullptr) && written == size;
+    CloseHandle(file);
+    if (ok) dll.module = LoadLibraryExW(dll.path, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return dll.module;
+}
+
+// Returns false if NVDA is not running.
 bool nvdaSay(const wxString& text) {
     using TestFn = unsigned long(__stdcall*)();
     using SpeakFn = unsigned long(__stdcall*)(const wchar_t*);
@@ -48,7 +77,7 @@ bool nvdaSay(const wxString& text) {
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
-        HMODULE dll = LoadLibraryExW(L"nvdaControllerClient.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
+        HMODULE dll = loadNvdaClient();
         if (dll) {
             testIfRunning = reinterpret_cast<TestFn>(GetProcAddress(dll, "nvdaController_testIfRunning"));
             cancelSpeech = reinterpret_cast<TestFn>(GetProcAddress(dll, "nvdaController_cancelSpeech"));

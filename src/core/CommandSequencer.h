@@ -142,6 +142,20 @@ public:
     const std::vector<std::string>& feedbackSkipped() const { return fbSkipped_; }
     // Counts up each time a feedback scan finishes.
     uint64_t feedbackVersion() const { return fbVersion_; }
+
+    // Copies a mix: gives every input and playback the volume and pan in submix 'to' that it has in
+    // 'from'. Both must be among submixes(). Both mixes are read before anything changes. Before each
+    // bank is changed, TotalMix FX must still show 'to' and the same channels. If it does not, or the copy is
+    // cancelled, the old mix is put back. At the end the copy is read back and compared. The output's own
+    // volume, and mute and solo, which are the same in every submix, are left alone.
+    bool startSubmixCopy(const Submix& from, const Submix& to, int userPage, int64_t nowMs, std::string& error);
+    // Puts back the mix the last copy replaced. It is kept until then, or until another copy.
+    bool startSubmixUndo(int userPage, int64_t nowMs, std::string& error);
+    bool canUndoCopy() const { return !cpUndoTo_.name.empty(); }
+    const std::string& undoCopyName() const { return cpUndoTo_.name; }
+    // True while faders are being changed or put back: cancel() then takes a while.
+    bool copyChangingMix() const { return active_ && cpPhase_ != CopyPhase::Reading; }
+
     // Counts up each time submixes() changes.
     uint64_t submixesVersion() const { return submixesVersion_; }
 
@@ -310,6 +324,38 @@ private:
     clip::Sources clipSources_, clipSourcesScanned_;
     std::vector<std::pair<std::string, Submix>> clipOutputs_;  // clipped outputs and their submixes
     uint64_t clipVersion_ = 0;
+
+    // Submix copy.
+    struct MixStrip {
+        std::string name;
+        float volume = 0.0f;
+        bool hasPan = false;
+        float pan = 0.5f;
+    };
+    using MixRow = std::vector<std::vector<MixStrip>>;  // by bank, as the bank buttons show them
+    struct Mix {
+        MixRow rows[2];  // Inputs, Playbacks
+    };
+    enum class CopyPhase { Reading, Writing, Restoring };
+    // Returns what went wrong, or an empty text.
+    using CopyVisit = std::function<std::string(int row, size_t bank, const std::vector<MixStrip>& shown)>;
+    void cpBegin();
+    void cpWalk(const CopyVisit& visit, std::function<void()> then);  // every bank of both rows in the submix cpTo_
+    void cpWalkIn(const Submix& s, const CopyVisit& visit, std::function<void()> then);
+    void cpRow(const Submix& s, int row, const CopyVisit& visit, std::function<void()> then);
+    void cpBank(const Submix& s, int row, size_t bank, uint64_t mark, const CopyVisit& visit,
+                std::function<void()> then);
+    static CopyVisit cpRecord(Mix& into);
+    CopyVisit cpWrite(const Mix& from);
+    void cpWriteStrip(const std::vector<MixStrip>& want, const std::vector<MixStrip>& shown, size_t k);
+    void cpReadTarget();
+    void cpProblem(const std::string& what);
+    void cpRestore(const std::string& why, bool problem);
+    void cpFinish(const std::string& text, bool ok);
+    Submix cpFrom_, cpTo_, cpUndoTo_;
+    Mix cpSource_, cpBefore_, cpAfter_, cpUndo_;
+    CopyPhase cpPhase_ = CopyPhase::Reading;
+    bool cpUndoing_ = false;
 
     // Distortion test.
     struct DistStrip {

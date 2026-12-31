@@ -41,6 +41,21 @@ bool readChannelName(const std::string& doc, int row, int index, std::string& na
 // leaves 'doc' unchanged) if the entry cannot be found exactly once.
 bool setChannelName(std::string& doc, int row, int index, const std::string& name, std::string& error);
 
+// Mirrors: an output that follows another output's submix. In Outputs, the "Mirror To NN" entries of
+// the following output (both, if it is stereo) hold the followed output's index + 2 as their first
+// value; 0 is no mirror. TotalMix FX also copies the mix when a mirror is set, so setMirror does too:
+// in Mixer, the entries "Slider DD SS", "Pan DD SS" and "Group Flags DD SS" of output DD - 2, for every
+// source SS (inputs, then playbacks). The next SS is the output's own volume, which stays.
+// A stereo output uses the entries of its first channel.
+// Every entry has nine values: the current mix, then the eight snapshots. Only the first changes.
+//
+// The index of the output that 'output' follows, or -1 for none. False with 'error' if not found.
+bool readMirror(const std::string& doc, int output, int& source, std::string& error);
+// Makes 'to' follow 'from'. Returns false with 'error' and leaves 'doc' unchanged if it cannot.
+bool setMirror(std::string& doc, int from, int to, std::string& error);
+// Ends it; the output keeps its mix.
+bool removeMirror(std::string& doc, int output, std::string& error);
+
 // The Quick Workspace file of 'slot' (1..30), e.g. "preset1.tmws".
 std::string quickWorkspaceFile(int slot);
 // Slot names from rme.totalmix.preferences.xml: element [slot - 1] for slots 1..30, empty where

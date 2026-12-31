@@ -13,7 +13,8 @@
          projects that build their own wxWidgets (such as ..\dbt with ..\wxWidgets) would get
          vcpkg's copy too. -->
     <VcpkgEnableManifest>false</VcpkgEnableManifest>
-    <VcpkgTriplet>x64-windows</VcpkgTriplet>
+    <!-- Static libraries, and the Visual C++ runtime below: the program is one file. -->
+    <VcpkgTriplet>x64-windows-static</VcpkgTriplet>
     <VcpkgInstalledDir>$(MSBuildThisFileDirectory)vcpkg_installed\</VcpkgInstalledDir>
     <OutDir>$(MSBuildThisFileDirectory)bin\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(MSBuildThisFileDirectory)obj\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
@@ -32,11 +33,13 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(TmRepoProject)'=='true' and '$(Configuration)'=='Debug'">
     <ClCompile>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(TmRepoProject)'=='true' and '$(Configuration)'=='Release'">
     <ClCompile>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>

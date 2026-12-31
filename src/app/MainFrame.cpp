@@ -24,6 +24,8 @@
 #include "Params.h"
 #include "PortCheck.h"
 #include "RenameChannelDialog.h"
+#include "CopySubmixDialog.h"
+#include "MirrorSubmixDialog.h"
 #include "SurfaceSettingsDialog.h"
 #include "VoiceCommand.h"
 #include "VoiceSettingsDialog.h"
@@ -92,6 +94,10 @@ enum {
     ID_CheckFeedback,
     ID_FeedbackPairs,
     ID_RenameChannel,
+    ID_CopySubmix,
+    ID_UndoCopySubmix,
+    ID_MirrorSubmix,
+    ID_RemoveMirror,
     ID_GoSubmix,
     ID_Strip1,
     ID_Strip8 = ID_Strip1 + 7,
@@ -310,6 +316,10 @@ void MainFrame::buildMenu() {
     mix->AppendSeparator();
     mix->Append(ID_SpeakLevels, "Speak &Levels\tCtrl+Shift+L");
     mix->Append(ID_LearnSubmixes, "Learn &Submix Names");
+    mix->Append(ID_CopySubmix, "Cop&y Submix...");
+    mix->Append(ID_UndoCopySubmix, "Und&o Copy Submix");
+    mix->Append(ID_MirrorSubmix, "M&irror Submix...");
+    mix->Append(ID_RemoveMirror, "Remo&ve Mirror...");
     mix->Append(ID_CheckNoise, "Check for Nois&e...");
     mix->Append(ID_CheckClipping, "Chec&k for Clipping...");
     mix->Append(ID_FindDistortion, "Find &Distortion...");
@@ -391,6 +401,19 @@ void MainFrame::buildMenu() {
     }, ID_BankPrev, ID_TrackNext);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { speakLevels(); }, ID_SpeakLevels);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { learnSubmixNames(); }, ID_LearnSubmixes);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { copySubmix(); }, ID_CopySubmix);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { undoCopySubmix(); }, ID_UndoCopySubmix);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { changeMirror(false); }, ID_MirrorSubmix);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { changeMirror(true); }, ID_RemoveMirror);
+    Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& e) {
+        // Closing now would leave a mix half copied.
+        if (e.CanVeto() && seq_.copyChangingMix()) {
+            e.Veto();
+            announceStatus("Not closed: a submix is being changed. Try again when it says it has finished.", true);
+            return;
+        }
+        e.Skip();
+    });
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkNoise(); }, ID_CheckNoise);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { checkClipping(); }, ID_CheckClipping);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { findDistortion(); }, ID_FindDistortion);
@@ -498,6 +521,7 @@ void MainFrame::showShortcuts() {
         "  F2  rename the channel of the strip with the focus, or the one on Channel Settings\n"
         "\n"
         "Faders: Up / Down 0.5 dB, Page Up / Page Down 3 dB, Home / End maximum / minimum.\n"
+        "Ctrl+Delete: volume to 0 dB (not Main out), pan to the centre.\n"
         "\n"
         "TotalMix FX:\n"
         "  Ctrl+M  OSC settings      Ctrl+K  check connection\n"
@@ -563,6 +587,8 @@ void MainFrame::onPageChanged() {
     if (seq_.distortionTestRunning()) {
         seq_.cancel(currentPage());
         announceStatus("Stopping the distortion test and putting the faders back", false);
+    } else if (seq_.copyChangingMix()) {
+        seq_.cancel(currentPage());  // it says that the old mix is being put back
     } else if (seq_.busy()) {
         seq_.cancel();
         announceStatus("Cancelled: changing the page stops the command or check in progress", false);
@@ -1094,6 +1120,75 @@ void MainFrame::warnFeedbackLoops() {
     warnedLoops_ = now;  // a loop that has gone is warned about again if it comes back
 }
 
+bool MainFrame::readyForCopy() {
+    if (!sock_.isOpen() || !sock_.hasDestination()) {
+        announceStatus("Not connected: check TotalMix > OSC Settings", true);
+        return false;
+    }
+    if (seq_.busy()) {
+        announceStatus("Still working on the last command. Try again when it has finished.", true);
+        return false;
+    }
+    return true;
+}
+
+wxString MainFrame::feedbackWarning(const std::string& send) const {
+    for (const auto& p : feedbackPairs())
+        if (p.send == send)
+            return "\n\nWarning: " + wxString::FromUTF8(send) +
+                   " is an effect send in Feedback Pairs. If the mix has the effect's return in it, this can cause loud "
+                   "feedback.";
+    return {};
+}
+
+void MainFrame::copySubmix() {
+    if (!readyForCopy()) return;
+    const auto submixes = seq_.submixes();
+    if (submixes.size() < 2) {
+        wxMessageBox("TotalMix Access does not know the submix names yet. Wait until it has learned them after "
+                     "connecting, or choose Mixer > Learn Submix Names, then try again.",
+                     "Copy Submix", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    wxArrayString names;
+    int shown = -1;
+    for (const auto& s : submixes) {
+        const wxString name = wxString::FromUTF8(s.name);
+        if (name == mixer_->submixShown()) shown = static_cast<int>(names.size());
+        names.Add(name);
+    }
+    CopySubmixDialog dlg(this, names, shown);
+    if (dlg.ShowModal() != wxID_OK) return;
+    const auto& from = submixes[static_cast<size_t>(dlg.from())];
+    const auto& to = submixes[static_cast<size_t>(dlg.to())];
+    const wxString fromName = names[static_cast<size_t>(dlg.from())], toName = names[static_cast<size_t>(dlg.to())];
+    wxString question = "Replace the whole mix of " + toName + " with a copy of the mix of " + fromName + "?\n\n" +
+                        "The volume and pan of every input and playback in " + toName +
+                        " change. Until TotalMix Access is closed, Mixer > Undo Copy Submix can put the old mix back.";
+    question += feedbackWarning(to.name);
+    wxMessageDialog ask(this, question, "Copy Submix", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    if (ask.ShowModal() != wxID_YES || !readyForCopy()) return;
+    std::string err;
+    if (!seq_.startSubmixCopy(from, to, currentPage(), nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    announceStatus("Copying the mix of " + fromName + " to " + toName + ". Changes are paused until it says it has finished.",
+                   false);
+}
+
+void MainFrame::undoCopySubmix() {
+    if (!readyForCopy()) return;
+    std::string err;
+    if (!seq_.startSubmixUndo(currentPage(), nowMs(), err)) {
+        announceStatus(wxString::FromUTF8(err), true);
+        return;
+    }
+    announceStatus("Putting back the old mix of " + wxString::FromUTF8(seq_.undoCopyName()) +
+                       ". Changes are paused until it says it has finished.",
+                   false);
+}
+
 bool MainFrame::editFeedbackPairs() {
     std::vector<std::string> submixes;
     for (const auto& s : seq_.submixes()) submixes.push_back(s.name);
@@ -1363,6 +1458,70 @@ void MainFrame::loadQuickWorkspace() {
     announceStatus(wxString::Format("Quick Workspace %ld requested", n), false);
 }
 
+bool MainFrame::findQuickWorkspaces(const wxString& title, const wxString& action, wxString& folder,
+                                    std::vector<RenameChannelDialog::Slot>& slots) {
+    folder = totalMixFolder();
+    if (folder.empty()) {
+        wxMessageBox("TotalMix Access can only find TotalMix FX's Quick Workspaces on Windows so far, so this "
+                     "command does not work here. Use TotalMix FX itself instead.",
+                     title, wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    std::string prefs;
+    readBytes(folder + "\\rme.totalmix.preferences.xml", prefs);  // only for the slot names
+    const auto slotNames = rme::workspace::quickWorkspaceNames(prefs);
+    for (int s = 1; s <= rme::workspace::kMaxQuickWorkspace; ++s) {
+        const wxFileName file(folder, rme::workspace::quickWorkspaceFile(s));
+        if (!file.FileExists()) continue;
+        const wxString slotName = wxString::FromUTF8(slotNames[static_cast<size_t>(s - 1)]);
+        wxString label = wxString::Format("%d: ", s) + (slotName.empty() ? wxString("no name") : slotName);
+        const wxDateTime saved = file.GetModificationTime();
+        if (saved.IsValid()) label += ", saved " + saved.Format("%d %B %Y at %H:%M");
+        slots.push_back({s, label});
+    }
+    if (slots.empty()) {
+        wxMessageBox("No Quick Workspace was found in " + folder +
+                         ".\n\nIn TotalMix FX, save your current setup as a Quick Workspace, then " + action + ".",
+                     title, wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    return true;
+}
+
+bool MainFrame::workspaceIsCurrent(const std::string& doc, int slot, const wxString& title, const wxString& again) {
+    for (const auto& n : seq_.learnedNames()) {
+        std::string inFile, e;
+        if (!rme::workspace::readChannelName(doc, static_cast<int>(n.bus), n.number - 1, inFile, e) || inFile.empty())
+            continue;  // TotalMix's default name: not stored, so it cannot be compared
+        if (wxString::FromUTF8(inFile) == wxString::FromUTF8(n.name).Trim().Trim(false)) continue;
+        wxMessageBox(wxString::Format("Quick Workspace %d does not hold your current mix. In it, %s channel %d is "
+                                      "called %s, but TotalMix FX calls it %s. Loading it would bring back that "
+                                      "older mix, so nothing was changed.\n\nIn TotalMix FX, save your current "
+                                      "setup to Quick Workspace %d, then %s.",
+                                      slot, BusSelector::rowName(static_cast<int>(n.bus)), n.number,
+                                      wxString::FromUTF8(inFile), wxString::FromUTF8(n.name), slot, again),
+                     title, wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    return true;
+}
+
+bool MainFrame::replaceWorkspace(const wxString& path, const std::string& doc, const wxString& title,
+                                 const wxString& failed) {
+    // Keep the file as it was, then replace it in one step so TotalMix FX never sees half a file.
+    const wxString backup = path + ".bak";
+    const wxString tmp = path + ".tmp";
+    if (!wxCopyFile(path, backup, true) || !writeBytes(tmp, doc) || !wxRenameFile(tmp, path, true)) {
+        wxRemoveFile(tmp);
+        wxMessageBox(failed + "TotalMix Access could not write " + path +
+                         ". Check that the folder is not read-only and that there is free disk space, then try "
+                         "again. The file was not changed.",
+                     title, wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    return true;
+}
+
 // TotalMix FX ignores names sent over OSC, so a rename goes through a Quick Workspace: the user
 // saves the current mix there, this writes the new name into the file, and /loadQuickWorkspace
 // makes TotalMix FX load it. The file is found by the channel's number, which comes from Learn
@@ -1450,32 +1609,9 @@ void MainFrame::renameChannel() {
     }
 
     // The Quick Workspaces that exist.
-    const wxString folder = totalMixFolder();
-    if (folder.empty()) {
-        wxMessageBox("TotalMix Access can only find TotalMix FX's Quick Workspaces on Windows so far, so it cannot "
-                     "rename channels here. Rename the channel in TotalMix FX instead.",
-                     title, wxOK | wxICON_ERROR, this);
-        return;
-    }
-    std::string prefs;
-    readBytes(folder + "\\rme.totalmix.preferences.xml", prefs);  // only for the slot names
-    const auto slotNames = rme::workspace::quickWorkspaceNames(prefs);
+    wxString folder;
     std::vector<RenameChannelDialog::Slot> slots;
-    for (int s = 1; s <= rme::workspace::kMaxQuickWorkspace; ++s) {
-        const wxFileName file(folder, rme::workspace::quickWorkspaceFile(s));
-        if (!file.FileExists()) continue;
-        const wxString slotName = wxString::FromUTF8(slotNames[static_cast<size_t>(s - 1)]);
-        wxString label = wxString::Format("%d: ", s) + (slotName.empty() ? wxString("no name") : slotName);
-        const wxDateTime saved = file.GetModificationTime();
-        if (saved.IsValid()) label += ", saved " + saved.Format("%d %B %Y at %H:%M");
-        slots.push_back({s, label});
-    }
-    if (slots.empty()) {
-        wxMessageBox("No Quick Workspace was found in " + folder +
-                         ".\n\nIn TotalMix FX, save your current setup as a Quick Workspace, then press F2 again.",
-                     title, wxOK | wxICON_ERROR, this);
-        return;
-    }
+    if (!findQuickWorkspaces(title, "press F2 again", folder, slots)) return;
 
     RenameChannelDialog dlg(this, wxString::Format("%s row, %s, channel %d", rowName, name, number), name, slots,
                             settings_.renameQuickWorkspace);
@@ -1509,37 +1645,15 @@ void MainFrame::renameChannel() {
         wxMessageBox(failed + wxString::FromUTF8(err) + ".\n\nFile: " + path, title, wxOK | wxICON_ERROR, this);
         return;
     }
-    for (const auto& n : learned) {
-        std::string inFile, e;
-        if (!rme::workspace::readChannelName(doc, static_cast<int>(n.bus), n.number - 1, inFile, e) || inFile.empty())
-            continue;  // TotalMix's default name: not stored, so it cannot be compared
-        if (wxString::FromUTF8(inFile) == wxString::FromUTF8(n.name).Trim().Trim(false)) continue;
-        wxMessageBox(wxString::Format("Quick Workspace %d does not hold your current mix. In it, %s channel %d is "
-                                      "called %s, but TotalMix FX calls it %s. Loading it would bring back that "
-                                      "older mix, so nothing was changed.\n\nIn TotalMix FX, save your current "
-                                      "setup to Quick Workspace %d, then press F2 again.",
-                                      slot, BusSelector::rowName(static_cast<int>(n.bus)), n.number,
-                                      wxString::FromUTF8(inFile), wxString::FromUTF8(n.name), slot),
-                     title, wxOK | wxICON_ERROR, this);
-        return;
-    }
+    if (!workspaceIsCurrent(doc, slot, title, "press F2 again")) return;
 
     const std::string utf8 = newName.ToStdString(wxConvUTF8);
     if (!rme::workspace::setChannelName(doc, row, number - 1, utf8, err)) {
         wxMessageBox(failed + wxString::FromUTF8(err) + ".\n\nFile: " + path, title, wxOK | wxICON_ERROR, this);
         return;
     }
-    // Keep the file as it was, then replace it in one step so TotalMix FX never sees half a file.
+    if (!replaceWorkspace(path, doc, title, failed)) return;
     const wxString backup = path + ".bak";
-    const wxString tmp = path + ".tmp";
-    if (!wxCopyFile(path, backup, true) || !writeBytes(tmp, doc) || !wxRenameFile(tmp, path, true)) {
-        wxRemoveFile(tmp);
-        wxMessageBox(failed + "TotalMix Access could not write " + path +
-                         ". Check that the folder is not read-only and that there is free disk space, then try "
-                         "again. The file was not changed.",
-                     title, wxOK | wxICON_ERROR, this);
-        return;
-    }
     appendLog("Rename: " + path + " now names " + rowName + wxString::Format(" channel %d ", number) +
               (newName.empty() ? wxString("with TotalMix FX's default name") : "\"" + newName + "\"") +
               "; the previous file is " + backup);
@@ -1590,6 +1704,143 @@ void MainFrame::renameChannel() {
     announceStatus(wxString::Format("Renaming %s. Loading Quick Workspace %d.", name, slot), false);
 }
 
+// TotalMix FX has no OSC command for mirrors either: as for a rename, the change goes into the Quick
+// Workspace that holds the current mix, and TotalMix FX loads it.
+void MainFrame::changeMirror(bool remove) {
+    const wxString title = remove ? "Remove Mirror" : "Mirror Submix";
+    if (rename_) {
+        announceStatus("Still working on the last command. Try again when it has finished.", true);
+        return;
+    }
+    if (!readyForCopy()) return;
+    const auto submixes = seq_.submixes();
+    if (submixes.size() < 2) {
+        wxMessageBox("TotalMix Access does not know the submix names yet, so it cannot find the outputs in the workspace "
+                     "file. Wait until it has learned them after connecting, or choose Mixer > Learn Submix Names, then try "
+                     "again.",
+                     title, wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    const wxString again = "try again";
+    wxString folder;
+    std::vector<RenameChannelDialog::Slot> slots;
+    if (!findQuickWorkspaces(title, again, folder, slots)) return;
+    wxArrayString names;
+    int shown = -1;
+    for (const auto& s : submixes) {
+        const wxString name = wxString::FromUTF8(s.name);
+        if (name == mixer_->submixShown()) shown = static_cast<int>(names.size());
+        names.Add(name);
+    }
+    wxWeakRef<wxWindow> focus(wxWindow::FindFocus());
+    MirrorSubmixDialog dlg(this, remove, names, shown, slots, settings_.renameQuickWorkspace);
+    if (dlg.ShowModal() != wxID_OK || dlg.slot() < 1) return;
+    const int slot = dlg.slot();
+    const auto& to = submixes[static_cast<size_t>(dlg.to())];
+    const wxString toName = names[static_cast<size_t>(dlg.to())];
+    const wxString path = wxFileName(folder, rme::workspace::quickWorkspaceFile(slot)).GetFullPath();
+    const wxString failed = remove ? "Could not remove the mirror. " : "Could not set the mirror. ";
+    std::string doc, err;
+    if (!readBytes(path, doc)) {
+        wxMessageBox(failed + "TotalMix Access could not read " + path +
+                         ". Check that the file exists and is not open in another program, then try again.",
+                     title, wxOK | wxICON_ERROR, this);
+        return;
+    }
+    if (!workspaceIsCurrent(doc, slot, title, again)) return;
+    // The outputs too, by the numbers and names of the submixes.
+    for (const auto& s : submixes) {
+        std::string inFile;
+        if (rme::workspace::readChannelName(doc, 2, s.index, inFile, err) &&
+            (inFile.empty() || wxString::FromUTF8(inFile) == wxString::FromUTF8(s.name).Trim().Trim(false)))
+            continue;  // empty: TotalMix FX's default name, which cannot be compared
+        wxMessageBox(failed + wxString::Format("Quick Workspace %d does not match TotalMix FX: ", slot) +
+                         (inFile.empty() ? wxString::FromUTF8(err)
+                                         : "it calls an output " + wxString::FromUTF8(inFile) + " that TotalMix FX calls " +
+                                               wxString::FromUTF8(s.name)) +
+                         ".\n\nIn TotalMix FX, save your current setup to that Quick Workspace. If the names changed, choose "
+                         "Mixer > Learn Submix Names. Then try again. Nothing was changed.",
+                     title, wxOK | wxICON_ERROR, this);
+        return;
+    }
+    auto nameOf = [&](int index) {
+        for (size_t i = 0; i < submixes.size(); ++i)
+            if (submixes[i].index == index) return names[i];
+        return wxString::Format("output %d", index + 1);
+    };
+    wxString question, done;
+    bool changed = false;
+    if (remove) {
+        int source = -1;
+        if (rme::workspace::readMirror(doc, to.index, source, err) && source < 0) {
+            wxString list;
+            for (const auto& s : submixes)
+                if (int of = -1; rme::workspace::readMirror(doc, s.index, of, err) && of >= 0)
+                    list += "\n" + wxString::FromUTF8(s.name) + " follows " + nameOf(of);
+            wxMessageBox(toName + wxString::Format(" is not a mirror in Quick Workspace %d, so nothing was changed. ", slot) +
+                             (list.empty() ? wxString("No output is a mirror in it.") : "The mirrors in it are:" + list),
+                         title, wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        changed = rme::workspace::removeMirror(doc, to.index, err);
+        question = "Stop " + toName + " from following " + nameOf(source) + "? It keeps the mix it has.";
+        done = toName + " no longer follows " + nameOf(source);
+    } else {
+        const auto& from = submixes[static_cast<size_t>(dlg.from())];
+        const wxString fromName = names[static_cast<size_t>(dlg.from())];
+        changed = rme::workspace::setMirror(doc, from.index, to.index, err);
+        question = "Make " + toName + " follow the mix of " + fromName + "? The mix " + toName +
+                   " has now is replaced. Its own volume stays as it is." + feedbackWarning(to.name);
+        done = toName + " follows the mix of " + fromName;
+    }
+    if (!changed) {
+        wxMessageBox(failed + wxString::FromUTF8(err) + ".\n\nNothing was changed. File: " + path, title,
+                     wxOK | wxICON_ERROR, this);
+        return;
+    }
+    const wxDateTime saved = wxFileName(path).GetModificationTime();
+    question += wxString::Format("\n\nTotalMix FX will load Quick Workspace %d", slot);
+    if (saved.IsValid()) question += ", saved " + saved.Format("%d %B %Y at %H:%M");
+    question += ". Anything you changed in TotalMix FX after that is lost, including volumes.";
+    if (!saved.IsValid() || wxDateTime::Now() - saved > wxTimeSpan::Minutes(10))
+        question += "\n\nWarning: it was not saved in the last ten minutes. Unless you are sure it is your current setup, "
+                    "choose No and save it again in TotalMix FX first.";
+    wxMessageDialog ask(this, question, title, wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    if (ask.ShowModal() != wxID_YES || !readyForCopy()) return;
+    std::string now;
+    if (!readBytes(path, now) || wxFileName(path).GetModificationTime() != saved) {
+        announceStatus("The Quick Workspace was saved again in the meantime. Nothing was changed; try again.", true);
+        return;
+    }
+    if (!replaceWorkspace(path, doc, title, failed)) return;
+    if (slot != settings_.renameQuickWorkspace) {
+        settings_.renameQuickWorkspace = slot;
+        wxString saveErr;
+        if (!SettingsStore::save(settings_, saveErr)) appendLog(saveErr);
+    }
+    appendLog(title + ": changed " + path + "; the previous file is " + path + ".bak");
+    quietUntil_ = nowMs() + kRenameLoadMs + kQuietMs;
+    voiceQuietUntil_ = quietUntil_;
+    ctx_.sendFloat(rme::kLoadQuickWorkspace, static_cast<float>(slot));
+    PendingRename r;
+    r.at = nowMs() + kRenameLoadMs;
+    r.page = tab();
+    r.row = mixer_->row();
+    const auto bank = mixer_->stripNames();  // go back to the bank shown now
+    if (!bank.empty())
+        for (const auto& n : seq_.learnedNames())
+            if (static_cast<int>(n.bus) == r.row &&
+                wxString::FromUTF8(n.name).Trim().Trim(false) == wxString(bank.front()).Trim().Trim(false)) {
+                r.bankStart = n.number;
+                break;
+            }
+    r.slot = slot;
+    r.done = done;
+    r.focus = focus.get();
+    rename_ = r;
+    announceStatus(wxString::Format("Loading Quick Workspace %d", slot), false);
+}
+
 void MainFrame::checkRename(int64_t now) {
     if (!rename_ || now < rename_->at) return;
     PendingRename& p = *rename_;
@@ -1602,8 +1853,8 @@ void MainFrame::checkRename(int64_t now) {
             p.at = now + kRenameStepMs;
             return;
         case 1:  // the bank, and the channel on Channel Settings
-            ctx_.sendFloat(rme::kSetBankStart, static_cast<float>(p.bankStart - 1));
-            if (p.page == 2) ctx_.sendFloat(rme::kSetOffsetInBank, static_cast<float>(p.offset));
+            if (p.bankStart > 0) ctx_.sendFloat(rme::kSetBankStart, static_cast<float>(p.bankStart - 1));
+            if (p.page == 2 && p.offset >= 0) ctx_.sendFloat(rme::kSetOffsetInBank, static_cast<float>(p.offset));
             p.at = now + kRenameStepMs;
             return;
         case 2:  // ask for the page again
@@ -1628,6 +1879,11 @@ void MainFrame::checkRename(int64_t now) {
         r.focus->SetFocus();
     else if (tab() == 1)
         mixer_->takeFocus();
+    if (!r.done.empty()) {
+        // TotalMix FX does not report mirrors, so this can only say what the workspace has.
+        announceStatus(wxString::Format("Asked TotalMix FX to load Quick Workspace %d. In it, ", r.slot) + r.done, false);
+        return;
+    }
     const bool sameRow = mixer_->row() == r.row;
     if (!r.newName.empty() && has(r.newName)) {
         announceStatus(r.oldName + " is now called " + r.newName, false);

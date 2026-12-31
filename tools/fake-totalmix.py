@@ -11,11 +11,15 @@ Settings must say host 127.0.0.1, send port 7002, receive port 9001, 8 faders pe
 prints a <Layout> element for settings.xml, so that the app does not try to learn the submix names
 (which needs page 2).
 
-Run: python -I tools\fake-totalmix.py [--log file]    Stop with Ctrl+C.
+While the real TotalMix FX is running, use other ports (--ports 17002 19001) and give the app a settings
+file of its own with them, in the environment variable TOTALMIX_SETTINGS, so that the real mix is safe.
+
+Run: python -I tools\fake-totalmix.py [--ports in out] [--log file]    Stop with Ctrl+C.
 """
 import socket, struct, sys, threading, time
 
 BANK = 8
+IN_PORT, OUT_PORT = 7002, 9001  # --ports changes them
 ROWS = {
     0: [f"AN {n}" for n in range(1, 9)] + [f"ADAT {n}" for n in range(1, 9)],
     1: [f"PB {n}" for n in range(1, 17)],
@@ -62,7 +66,7 @@ def db(v):  # TotalMix FX's fader law, roughly: 0.0 = -inf, 1.0 = +6 dB
 class Fake:
     def __init__(self, log=None):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind(("127.0.0.1", 7002))
+        self.sock.bind(("127.0.0.1", IN_PORT))
         self.sock.settimeout(0.2)
         self.log = log
         self.row, self.submix, self.page = 0, 0, 1
@@ -74,7 +78,7 @@ class Fake:
         self.master = 0.7
 
     def out(self, addr, *args):
-        try: self.sock.sendto(osc(addr, *args), ("127.0.0.1", 9001))
+        try: self.sock.sendto(osc(addr, *args), ("127.0.0.1", OUT_PORT))
         except OSError: pass  # the app is not running yet
 
     def note(self, text):
@@ -113,6 +117,7 @@ class Fake:
         return n if 1 <= n <= BANK else None
 
     def handle(self, addr, args):
+        if addr == "/loadQuickWorkspace": self.note(f"load Quick Workspace {args[0]:.0f}")
         x = args[0] if args and isinstance(args[0], (int, float)) else None
         if addr in ("/1", "/2", "/3", "/4"):
             self.page = int(addr[1])
@@ -169,7 +174,7 @@ class Fake:
                 self.out(f"/1/level{n}Left", 0.0); self.out(f"/1/level{n}Right", 0.0)
 
     def run(self):
-        print("Fake TotalMix FX listening on UDP 7002, sending to 9001. Ctrl+C stops it.", flush=True)
+        print(f"Fake TotalMix FX listening on UDP {IN_PORT}, sending to {OUT_PORT}. Ctrl+C stops it.", flush=True)
         threading.Thread(target=self.meters, daemon=True).start()
         while True:
             try: data, _ = self.sock.recvfrom(65536)
@@ -191,6 +196,8 @@ def layout_xml():
 
 
 if __name__ == "__main__":
+    if "--ports" in sys.argv:
+        at = sys.argv.index("--ports"); IN_PORT, OUT_PORT = int(sys.argv[at + 1]), int(sys.argv[at + 2])
     if "--layout" in sys.argv:
         print(layout_xml()); sys.exit()
     log = None

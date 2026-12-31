@@ -445,6 +445,8 @@ struct FakeTotalMix {
     // Inputs faders on page 1, per submix: (submix, input channel) -> fader position 0..1.
     std::map<std::pair<int, int>, float> mix;
     std::map<std::pair<int, int>, float> pmix;  // the same for the Playbacks row
+    std::map<std::pair<int, int>, float> panMix[2];  // pans on page 1, per row; 0.5 if not listed
+    bool trim = false;
     std::vector<OscMessage> outbox;
     std::vector<std::string> log;
 
@@ -492,6 +494,7 @@ struct FakeTotalMix {
         page = p;
         if (p == 1) {
             if (submix < static_cast<int>(submixNames.size())) sayText("/1/labelSubmix", submixNames[submix]);
+            say("/1/trim", trim ? 1.0f : 0.0f);
             say("/1/busInput", bus == 0 ? 1.0f : 0.0f);
             say("/1/busPlayback", bus == 1 ? 1.0f : 0.0f);
             say("/1/busOutput", bus == 2 ? 1.0f : 0.0f);
@@ -531,6 +534,10 @@ struct FakeTotalMix {
                 if (it != m.end()) v = it->second;
             }
             say("/1/volume" + std::to_string(k + 1), v);
+            if (bus < 2) {
+                const auto p = panMix[bus].find({submix, s[i]});
+                say("/1/pan" + std::to_string(k + 1), p != panMix[bus].end() ? p->second : 0.5f);
+            }
         }
     }
     // Page 1's level meters for the bank shown, as TotalMix FX sends them many times a second.
@@ -597,6 +604,10 @@ struct FakeTotalMix {
                 if (bus == 1) pmix[{submix, s[i]}] = v;
                 if (bus == 2 && s[i] < 16) volume[2][s[i]] = v;
             }
+        } else if (a.rfind("/1/pan", 0) == 0 && page == 1 && bus < 2) {
+            const auto s = strips();
+            const int i = stripPos() + std::atoi(a.c_str() + 6) - 1;
+            if (i < static_cast<int>(s.size())) panMix[bus][{submix, s[i]}] = v;
         } else if (a == "/setOffsetInBank") {
             offset = static_cast<int>(v);
         } else if (a == "/2/volume") {
@@ -1150,6 +1161,75 @@ static void testRenameLearned() {
     seq.renameLearned(voice::Bus::Playback, 71, "");
     CHECK(seq.learnedNames().size() == 1);
     CHECK(seq.learnedNames()[0].name == "Voyager");
+}
+
+static void testMirror() {
+    namespace ws = rme::workspace;
+    // Two inputs, two playbacks and four outputs in two stereo pairs; output 0 is 02 in Mixer.
+    auto val = [](const std::string& e, const std::string& v) { return "\t\t\t<val e=\"" + e + "\" v=\"" + v + ",\"/>\n"; };
+    std::string head = "<Inputs>\n", mix = "<Mixer>\n";
+    for (int i = 0; i < 2; ++i) head += "\t<val e=\"Name 0" + std::to_string(i) + "\" v=\"\"/>\n";
+    head += "</Inputs>\n<Playbacks>\n";
+    for (int i = 0; i < 2; ++i) head += "\t<val e=\"Name 0" + std::to_string(i) + "\" v=\"\"/>\n";
+    head += "</Playbacks>\n<Outputs>\n";
+    auto outputs = [&](const std::string& m2, const std::string& stereo2) {
+        std::string s;
+        for (int i = 0; i < 4; ++i) {
+            const std::string n = " 0" + std::to_string(i);
+            s += val("Stereo" + n, i < 2 ? "1.00,1.00" : stereo2 + ",1.00") + "\t<val e=\"Name" + n + "\" v=\"\"/>\n" +
+                 val("Mirror To" + n, i < 2 ? "0.00,0.00" : m2 + ",0.00");
+        }
+        return s + "</Outputs>\n";
+    };
+    // A level and a pan ("" = no entry), each the current value and one snapshot.
+    auto block = [&](int d, const std::string& level, const std::string& pan, const std::string& own) {
+        const std::string n = " 0" + std::to_string(d) + " ";
+        return val("Slider" + n + "00", level) + (pan.empty() ? "" : val("Pan" + n + "00", pan)) + val("Slider" + n + "03", level) +
+               val("Slider" + n + "04", own);
+    };
+    mix += val("Pan 00 00", "0.00");
+    const std::string first = mix + block(2, "-3.00,-5.00", "-0.50,0.10", "-34.00,1.00") + block(3, "-4.00,-5.00", "", "-34.00,1.00");
+    const std::string tail = "</Mixer>\n";
+    const std::string plain = head + outputs("0.00", "1.00") + first + block(4, "-9.00,-7.00", "", "-64.00,2.00") +
+                              block(5, "-9.00,-7.00", "0.30,0.20", "-64.00,2.00") + tail;
+    // The current mix is copied, with entries that only one of them had. The snapshots and the
+    // output's own volume stay, and so does the second channel of the pair, as in TotalMix FX.
+    const std::string mirrored = head + outputs("2.00", "1.00") + first + block(4, "-3.00,-7.00", "-0.50,0.00", "-64.00,2.00") +
+                                 block(5, "-9.00,-7.00", "0.30,0.20", "-64.00,2.00") + tail;
+    std::string doc = plain, err;
+    int source = 9;
+    CHECK(ws::readMirror(doc, 2, source, err) && source == -1);
+    CHECK(ws::setMirror(doc, 0, 2, err) && doc == mirrored);
+    CHECK(ws::readMirror(doc, 2, source, err) && source == 0);
+    CHECK(ws::setMirror(doc, 0, 2, err) && doc == mirrored);  // again: nothing more
+    // No chains of mirrors, in either direction.
+    CHECK(!ws::setMirror(doc, 2, 0, err) && err.find("mirror of another output") != std::string::npos && doc == mirrored);
+    // Removing it keeps the mix.
+    const std::string removed = head + outputs("0.00", "1.00") + mirrored.substr(mirrored.find("<Mixer>"));
+    CHECK(ws::removeMirror(doc, 2, err) && doc == removed);
+    CHECK(!ws::removeMirror(doc, 2, err) && err.find("not a mirror") != std::string::npos && doc == removed);
+    // Refused, and the file left alone: the same output, stereo to mono, no such output, no mixer.
+    doc = plain;
+    // A mono output that follows another: an entry the followed one lacks is cleared, or dropped if
+    // nothing is left in it.
+    const std::string monos = [&] {
+        std::string m = plain;
+        for (size_t p = m.find("v=\"1.00,1.00,"); p != std::string::npos; p = m.find("v=\"1.00,1.00,")) m.replace(p + 3, 4, "0.00");
+        return m;
+    }();
+    doc = monos;
+    CHECK(ws::setMirror(doc, 1, 3, err) && doc.find("\"Pan 05 00\" v=\"0.00,0.20,\"") != std::string::npos &&
+          doc.find("\"Slider 05 00\" v=\"-4.00,-7.00,\"") != std::string::npos);
+    CHECK(doc.find("Pan 04 00") == std::string::npos);
+    CHECK(ws::readMirror(doc, 2, source, err) && source == -1);
+    CHECK(ws::readMirror(doc, 3, source, err) && source == 1);
+    doc = plain;
+    CHECK(!ws::setMirror(doc, 2, 2, err) && doc == plain);
+    CHECK(!ws::setMirror(doc, 0, 8, err) && doc == plain);
+    std::string mono = head + outputs("0.00", "0.00") + plain.substr(plain.find("<Mixer>")), kept = mono;
+    CHECK(!ws::setMirror(mono, 0, 2, err) && err.find("mono") != std::string::npos && mono == kept);
+    std::string cut = plain.substr(0, plain.find("<Mixer>")), cutKept = cut;
+    CHECK(!ws::setMirror(cut, 0, 2, err) && err.find("Mixer") != std::string::npos && cut == cutKept);
 }
 
 static void testWorkspace() {
@@ -1916,7 +1996,135 @@ static void testClip() {
           err == "No effect returns to test. Add your effects in Mixer > Feedback Pairs.");
 }
 
+static void testSubmixCopy() {
+    std::string err;
+    using Sub = voice::CommandSequencer::Submix;
+    const Sub main{0, "Main"}, phones{2, "Phones"};
+    auto setup = [&](SeqHarness& h) {
+        // Two banks of inputs, the second overlapping the first, and two strips of the same name.
+        h.tm.names[0] = {"AN 1/2", "", "AN 3", "Vocal", "AN 5", "AN 6", "AN 7", "Vocal", "ADAT 1", "ADAT 2"};
+        h.tm.names[1] = {"PB 1", "PB 2", "PB 3"};
+        h.tm.names[2] = {"Main", "", "Phones"};
+        h.tm.submixNames = h.tm.names[2];
+        CHECK(h.seq.startSubmixScan(1, h.now, err));
+        CHECK(h.run(120000).has_value());
+        h.tm.mix = {{{0, 0}, 0.6f}, {{0, 3}, 0.7f}, {{0, 7}, 0.2f}, {{0, 9}, 0.8f}, {{2, 2}, 0.9f}, {{2, 3}, 0.1f}};
+        h.tm.pmix = {{{0, 1}, 0.5f}, {{2, 2}, 0.4f}};
+        h.tm.panMix[0] = {{{0, 3}, 0.25f}, {{2, 0}, 0.9f}};
+        h.tm.panMix[1] = {{{0, 1}, 1.0f}};
+        h.tm.volume[2][0] = 0.75f;
+        h.tm.volume[2][2] = 0.3f;
+        h.tm.bus = 1;
+        h.tm.page = 2;
+        h.tm.log.clear();
+    };
+    auto level = [](const std::map<std::pair<int, int>, float>& m, int submix, int c, float none) {
+        const auto it = m.find({submix, c});
+        return it == m.end() ? none : it->second;
+    };
+    // Every volume and pan of a submix.
+    auto all = [&](const SeqHarness& h, int submix) {
+        std::vector<float> out;
+        for (int c = 0; c < 10; ++c) {
+            out.push_back(level(h.tm.mix, submix, c, 0.0f));
+            out.push_back(level(h.tm.panMix[0], submix, c, 0.5f));
+            out.push_back(level(h.tm.pmix, submix, c, 0.0f));
+            out.push_back(level(h.tm.panMix[1], submix, c, 0.5f));
+        }
+        return out;
+    };
+    auto writes = [](const SeqHarness& h) {
+        int n = 0;
+        for (const auto& l : h.tm.log) n += l.rfind("/1/volume", 0) == 0 || l.rfind("/1/pan", 0) == 0;
+        return n;
+    };
+    {  // Copy, then undo.
+        SeqHarness h;
+        setup(h);
+        const auto from = all(h, 0), before = all(h, 2);
+        CHECK(from != before && !h.seq.canUndoCopy());
+        CHECK(h.seq.startSubmixCopy(main, phones, 2, h.now, err));
+        auto f = h.run(240000);
+        CHECK(f && f->ok && f->text == "Copied the mix of Main to Phones");
+        CHECK(all(h, 2) == from && all(h, 0) == from);
+        CHECK(h.tm.volume[2][0] == 0.75f && h.tm.volume[2][2] == 0.3f);  // the outputs' own volumes
+        CHECK(h.tm.submix == 0 && h.tm.bus == 1 && h.tm.page == 2 && !h.tm.crashed);
+        CHECK(h.seq.canUndoCopy() && h.seq.undoCopyName() == "Phones" && !h.seq.copyChangingMix());
+        for (const auto& l : h.tm.log) CHECK(l.rfind("/setBankStart", 0) != 0);
+        CHECK(h.seq.startSubmixUndo(2, h.now, err));
+        f = h.run(240000);
+        CHECK(f && f->ok && f->text == "The mix of Phones is back as it was before the copy");
+        CHECK(all(h, 2) == before && all(h, 0) == from && !h.seq.canUndoCopy());
+        CHECK(!h.seq.startSubmixUndo(2, h.now, err) && err == "There is no submix copy to undo.");
+    }
+    // Runs until 'when' writes have been made, does 'then' once, and carries on to the end.
+    auto interrupted = [&](SeqHarness& h, int when, const std::function<void()>& then) {
+        bool done = false;
+        for (const int64_t end = h.now + 240000; h.now < end; h.now += 20) {
+            std::vector<OscMessage> in;
+            in.swap(h.tm.outbox);
+            for (const auto& m : in) h.seq.onReceive(m);
+            if (auto f = h.seq.tick(h.now)) return f;
+            if (!done && writes(h) >= when) {
+                done = true;
+                then();
+            }
+        }
+        return std::optional<voice::CommandSequencer::Finished>();
+    };
+    for (int when = 1; when <= 6; ++when) {  // stopped after any number of changes: the old mix comes back
+        SeqHarness h;
+        setup(h);
+        const auto from = all(h, 0), before = all(h, 2);
+        CHECK(h.seq.startSubmixCopy(main, phones, 1, h.now, err));
+        const auto f = interrupted(h, when, [&]() {
+            CHECK(h.seq.copyChangingMix());
+            h.seq.cancel(1);
+        });
+        CHECK(f && f->ok && f->text == "Copy stopped. The mix of Phones is as it was before");
+        CHECK(all(h, 2) == before && all(h, 0) == from && !h.seq.canUndoCopy() && !h.seq.copyChangingMix());
+    }
+    // Someone selects another submix in TotalMix FX, at any point: it is not changed, and the old mix comes back.
+    for (int when = 1; when <= 8; ++when) {
+        SeqHarness h;
+        setup(h);
+        const auto from = all(h, 0), before = all(h, 2);
+        CHECK(h.seq.startSubmixCopy(main, phones, 1, h.now, err));
+        const auto f = interrupted(h, when, [&]() { h.tm.receive(OscMessage::withFloat("/setSubmix", 0.0f)); });
+        CHECK(f && !f->ok && f->text.find("TotalMix FX no longer shows the submix Phones") == 0 &&
+              f->text.find(". The mix of Phones is as it was before") != std::string::npos);
+        CHECK(all(h, 2) == before && all(h, 0) == from);
+    }
+    {  // TotalMix FX goes away half-way: the old mix is kept for Undo.
+        SeqHarness h;
+        setup(h);
+        const auto before = all(h, 2);
+        CHECK(h.seq.startSubmixCopy(main, phones, 1, h.now, err));
+        const auto f = interrupted(h, 2, [&]() { h.tm.silent = true; });
+        CHECK(f && !f->ok && f->text.find("could not be put back completely. Try Mixer > Undo Copy Submix") !=
+                                 std::string::npos);
+        h.tm.silent = false;
+        CHECK(h.seq.canUndoCopy() && h.seq.startSubmixUndo(1, h.now, err));
+        CHECK(h.run(240000)->ok && all(h, 2) == before);
+    }
+    {  // Trim on, or cancelled while reading: nothing is changed.
+        SeqHarness h;
+        setup(h);
+        h.tm.trim = true;
+        CHECK(h.seq.startSubmixCopy(main, phones, 1, h.now, err));
+        auto f = h.run(240000);
+        CHECK(f && !f->ok && f->text.find("Trim gains is on") == 0 && writes(h) == 0);
+        h.tm.trim = false;
+        CHECK(h.seq.startSubmixCopy(main, phones, 1, h.now, err));
+        CHECK(!h.run(1000) && !h.seq.copyChangingMix());
+        h.seq.cancel();
+        CHECK(!h.seq.busy() && writes(h) == 0);
+        CHECK(!h.seq.startSubmixCopy(main, main, 1, h.now, err) && !h.seq.startSubmixCopy(main, {7, "X"}, 1, h.now, err));
+    }
+}
+
 int main() {
+    testSubmixCopy();
     testPortCheck();
     testOscRoundTrip();
     testOscBundles();
@@ -1928,6 +2136,7 @@ int main() {
     testFeedback();
     testClip();
     testWorkspace();
+    testMirror();
     testMackie();
     testBeatStepPro();
     testRenameLearned();

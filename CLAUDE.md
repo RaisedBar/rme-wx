@@ -66,10 +66,25 @@ and the page switch.
 
 ## Building
 
-- vcpkg from March 2026 (c3867e714d) until June 2026 (cc68f7fe81) deletes the DLLs it copies next to the exe
-  after every relink, so the app fails with 0xC0000135. This machine's vcpkg (`C:\Users\tim\vcpkg`) has
-  cc68f7fe81 cherry-picked as 449e1b1ef9 (10 December 2026). If the exe will not start after a build, check
-  that `bin\x64\Debug` holds the wx DLLs.
+- Portable only, no installer (the owner's decision, 31 December 2026; the Inno Setup script was removed).
+- The program is one file (the owner's request, 31 December 2026): static wxWidgets (`x64-windows-static` in
+  `vcpkg_installed`), static C++ runtime, and NVDA's controller client as a resource. Settings are still in
+  `%APPDATA%\TotalMixAccess`.
+- Testing without touching the owner's mix: the real TotalMix FX is often running and uses ports 7002 and 9001. Run
+  `tools/fake-totalmix.py --ports 17002 19001` and start the app with the environment variable TOTALMIX_SETTINGS naming
+  a settings file of its own with those ports.
+
+## Volume as a list instead of a slider (31 December 2026)
+
+- JAWS reads a Windows slider as a percentage unless the user installs the app's JAWS files. Volumes
+  and pan are now lists of values on Windows (`src/app/ValueList.h`); macOS keeps the sliders, which VoiceOver
+  reads properly. Still sliders: gain, width, FX sends, EQ, dynamics, reverb, echo and Room EQ. Until they change, the
+  JAWS settings for sliders are needed for them.
+- Typing in the list is ignored on purpose: the first character of "-20" would jump to another level in a live mix.
+- The owner tried the Mixer strips' Volume with JAWS, without the JAWS files, on 31 December 2026: all good. Pan as a
+  slider read a percentage first, so it became a list. Tried in the single-file program the same day: all good.
+- Ctrl+Delete (the owner's request): TotalMix FX has no OSC message for defaults, so the app only knows volume 0 dB
+  and pan centre, which are what a double click sets in TotalMix FX. Main out is left out for safety.
 
 ## Level meters, clipping and distortion (measured 11 December 2026)
 
@@ -96,7 +111,7 @@ and the page switch.
 Screen readers ignore UIA notifications from background windows, so while no window of the app is in the
 foreground, `a11y::announce` (`src/app/Announce_msw.cpp`) calls JAWS's `FreedomSci.JawsApi` `SayString` late-bound
 (64-bit `FSAPI.dll` is registered on this PC), after trying NVDA's controller client (`third_party/nvda-controller-client`,
-LGPL, loaded only from the exe's folder; the build copies it there). Nothing is spoken off the user's desktop (lock
+LGPL, a resource of the program, loaded from a temporary copy). Nothing is spoken off the user's desktop (lock
 screen, UAC). On macOS, `Accessibility_mac.mm` asks VoiceOver through AppleScript while `[NSApp isActive]` is false;
 `Info.plist.in` has `NSAppleEventsUsageDescription`. The user chose to have everything spoken in the background (View >
 Speak in the Background, on by default). Not yet heard working with JAWS or NVDA, and the macOS code has never been
@@ -119,3 +134,21 @@ F1 help was not read by JAWS: the dialog focused the web view's outer window bef
 - The window is just called "Help", and the web view and the page have no title of their own. They all used to have the
   topic as their title, and JAWS read it several times before the heading. Don't give them titles again.
 - Confirmed with JAWS in another program with the same code; not yet heard in this one.
+
+## Copy Submix (31 December 2026)
+
+- Mixer > Copy Submix and Undo Copy Submix: `CommandSequencer::startSubmixCopy` and `startSubmixUndo`, `src/app/CopySubmixDialog.*`.
+  TotalMix FX has Copy and Mirror for submixes only in its own mouse menus; its OSC table has neither.
+- The owner tried it with the real TotalMix FX and JAWS on 31 December 2026: all good. Not tried with fader groups on.
+- Mixer > Mirror Submix and Remove Mirror: `MainFrame::changeMirror`, `src/app/MirrorSubmixDialog.*`, `workspace::setMirror`
+  and `removeMirror`. The format was learned on 31 December 2026 from two real mirrors set in TotalMix FX (Phones 1 of
+  Speakers, Phones 2 of Phones 1), saved and compared:
+  - The following output's "Mirror To NN" entries in Outputs (both channels of a stereo output) hold the followed output's
+    channel index + 2: 2 for Speakers (index 0), 10 for Phones 1 (index 8). 0 is no mirror.
+  - Each entry has nine values: the current state, then (so it seems) the eight snapshots. Only the first may be changed.
+  - TotalMix FX also copies the mix: "Slider DD SS", "Pan DD SS" and "Group Flags DD SS" of the first channel only. DD is the
+    output + 2, SS the source: inputs, then playbacks, then the output's own volume, which stays. Entries "00" seem to
+    belong to the selected output and are left alone.
+  - Applied to the "before" files, setMirror gives the same entries as TotalMix FX, apart from the selected output and 00.
+  - The owner tried it with the real TotalMix FX on 31 December 2026: the mirrors work well. Not tested: what loading a
+    snapshot does to a mirror.

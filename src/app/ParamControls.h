@@ -10,6 +10,7 @@
 // - A slider's accessible value is the displayed text ("-5.5 dB", "L20", "Bell"), not the
 //   slider position. The text is computed locally where the scale is known and replaced by
 //   TotalMix FX's own display string ("Val") when it arrives.
+// - On Windows, volumes and pan are lists of values instead (ValueList).
 // - Changes received from TotalMix FX are announced (debounced), unless they are the echo of
 //   our own change or part of a page refresh. After our own change of a value whose scale is
 //   only known to TotalMix FX (e.g. compressor ratio), its display string is announced.
@@ -26,6 +27,8 @@
 
 #include "AppContext.h"
 #include "Params.h"
+
+class ValueList;
 
 class ParamControl {
 public:
@@ -66,9 +69,14 @@ private:
     // True, after putting the control back, if the app refuses changes now (AppContext::refuseChange).
     bool refused();
     int positionFromValue(float v) const;
+    int position() const;  // of the slider or the list
+    void setPositionQuietly(int pos);
+    bool ranged() const { return slider_ || list_; }
     void setSliderQuietly(int pos);  // a move from TotalMix FX: no value change event
+    int defaultPosition() const;  // for Ctrl+Delete; -1 if not known
     bool onSliderKey(const wxKeyEvent& e);  // true if it handled the key
     float valueFromPosition(int pos) const;
+    wxString positionText(int pos) const;
     wxString localText(int pos = -1) const;  // for the slider position given, or the current one
     wxString valDisplay() const;
     void updateReadout();
@@ -89,6 +97,7 @@ private:
     wxStaticText* readout_ = nullptr; // visible value text (sliders, spin controls, levels)
     wxWindow* spacer2_ = nullptr;     // empty third grid cell
     wxSlider* slider_ = nullptr;
+    ValueList* list_ = nullptr;       // Windows: volumes and pan, instead of a slider
     wxCheckBox* check_ = nullptr;
     wxToggleButton* toggle_ = nullptr;
     wxSpinCtrl* spin_ = nullptr;

@@ -14,19 +14,13 @@ same audit script.
 
 ## Installing (Windows)
 
-Run `TotalMixAccess-<version>-setup.exe` (Windows 10 or 11, 64-bit). It uses the standard Windows
-setup wizard. By default it installs for you alone, in your own programs folder, without asking for
-administrator rights; its first page offers installing for all users instead. It adds TotalMix Access to
-the Start menu, and on request to the desktop.
+Windows 10 or 11, 64-bit. There is no installer: unzip `TotalMixAccess-<version>-windows-x64.zip` and run
+`TotalMixAccess.exe`. The program is that one file, so you can keep it in any folder, or on a USB stick. To
+update it, close it and replace the file. To remove it, delete the file, and `%APPDATA%\TotalMixAccess` if you
+don't want to keep your settings.
 
-If JAWS is installed, the wizard offers to copy the JAWS settings and scripts (see Accessibility below)
-into the settings folder of every JAWS version and language you have. A file already there is kept,
-because it may hold your own changes; the wizard then says which files it kept, and the new ones are in
-the `jaws` folder of the program folder. NVDA needs nothing extra: the installer includes NV Access's
-controller client, which lets NVDA speak while the app is in the background.
-
-Installing a newer version closes TotalMix Access if it is running and starts it again afterwards. Your
-settings in `%APPDATA%\TotalMixAccess` are kept, also when you uninstall it from Settings > Apps.
+NVDA needs nothing extra. For JAWS, see Accessibility below: volumes and pan need nothing extra, and the zip has
+files that make JAWS read the other sliders properly.
 
 ## Building (Windows, Visual Studio 2022)
 
@@ -36,22 +30,20 @@ MSBuild integration (`vcpkg integrate install`, already done on this machine). F
 folder, in a Command Prompt, run:
 
 ```
-vcpkg install "wxwidgets[webview]:x64-windows" --x-install-root=%CD%\vcpkg_installed
+vcpkg install "wxwidgets[webview]:x64-windows-static" --x-install-root=%CD%\vcpkg_installed
 vcpkg integrate install
 ```
 
 The `webview` feature is for F1 help, which shows its page in a web view (Microsoft Edge WebView2) so
-screen readers can use browse mode. The build copies `WebView2Loader.dll` next to the exe. Without
+screen readers can use browse mode. Without
 the WebView2 runtime, help appears in a read-only text box instead.
 
 Don't install wxWidgets into vcpkg's shared `installed\` folder. The MSBuild integration applies to
 every project on the computer and links all of the libraries there, so projects that build their own
 wxWidgets would get vcpkg's copy as well.
 
-vcpkg from March 2026 (commit c3867e714d) until its fix in June 2026 (commit cc68f7fe81, pull request
-#52360) deletes the DLLs it copies next to the exe whenever the exe is linked again, so the app then
-fails to start with error 0xC0000135. Update vcpkg, or cherry-pick that one commit, as was done on this
-machine on 10 December 2026.
+The libraries and the Visual C++ runtime are linked into the program, so `TotalMixAccess.exe` is one file that
+needs nothing beside it.
 
 Then open `TotalMixAccess.sln`, pick `Debug|x64` or `Release|x64` and build. From the command line:
 
@@ -60,12 +52,7 @@ msbuild TotalMixAccess.sln /p:Configuration=Release /p:Platform=x64 /m
 bin\x64\Release\TotalMixTests.exe
 ```
 
-Output goes to `bin\x64\<Configuration>\`. vcpkg copies the wxWidgets DLLs next to the exe.
-
-To build the installer, install Inno Setup 6 (`winget install JRSoftware.InnoSetup`), build `Release|x64`,
-then run `tools\make-installer.ps1`. It writes `bin\installer\TotalMixAccess-<version>-setup.exe`, taking
-the version from `CMakeLists.txt`. `-BinDir` picks another build folder; the installer script,
-`installer\TotalMixAccess.iss`, takes the DLLs of a vcpkg dynamic build and works with a static one too.
+Output goes to `bin\x64\<Configuration>\`. `TotalMixAccess.exe` can be copied anywhere on its own.
 
 CMake also works (`cmake --preset windows-vs2022`, or `macos-xcode` on a Mac). Set `VCPKG_ROOT` first. The
 presets turn vcpkg manifest mode off.
@@ -129,9 +116,9 @@ control surface or voice command, clipping and feedback warnings, test steps and
 Screen readers ignore announcements from a window in the background, so then it speaks through the
 screen reader's own interface:
 
-- NVDA: through NV Access's controller client, `nvdaControllerClient.dll`, which the build copies next
-  to the exe from `third_party/nvda-controller-client` (LGPL 2.1, see the licence there). Ship it with
-  the app.
+- NVDA: through NV Access's controller client, `nvdaControllerClient.dll`, which is inside the program
+  (from `third_party/nvda-controller-client`; LGPL 2.1, see the licence there). While it is in use, a copy
+  is in the temporary folder.
 - JAWS: through JAWS's own API, which is installed with JAWS.
 - VoiceOver on macOS: through AppleScript. Turn on "Allow VoiceOver to be controlled with AppleScript"
   in VoiceOver Utility, under General. The first time, macOS asks whether TotalMix Access may control
@@ -193,11 +180,15 @@ once Voice > Learn Channel Names has run.
 - Every strip has the same controls, so their names start with the channel name: "AN 1 Volume",
   "AN 1 Mute". Each strip is also a group named after the channel. On pages 2 to 4 the group boxes give
   the context, and names are just the parameter ("Band 1 gain").
+- Ctrl+Delete sets a volume to 0 dB and a pan to the centre, as a double click does in TotalMix FX. It does
+  nothing on Main out, where 0 dB could be very loud, or on settings whose default RME does not document.
+- On Windows, volumes and pan are lists of values, which JAWS reads without any settings files. Volumes have the
+  loudest first, so Up is louder; pan has the left first, so Left Arrow moves left. Page Up and Page Down move 3 dB, Home is +6 dB and End is off. Typing does not
+  choose a level. A level between the 0.5 dB steps, set in TotalMix FX, is shown as it is.
 - A slider's accessible value is text, not a position: "-5.5 dB", "L20", "Bell", "1.25 kHz".
   - **JAWS needs a settings file to read this text.** JAWS reads Windows sliders itself and speaks
-    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (the installer can
-    copy it for you; it is also next to the program in the Windows zip, and in the `jaws` folder of the
-    source) tells JAWS to use the app's
+    their position as a percentage, ignoring the text the app gives. `TotalMixAccess.jcf` (next to the program
+    in the Windows zip, and in the `jaws` folder of the source) tells JAWS to use the app's
     text for sliders in TotalMix Access only. Copy it to your JAWS user settings folder, for example
     `%APPDATA%\Freedom Scientific\JAWS\2027\Settings\enu`, using your JAWS version and language. If
     a `TotalMixAccess.jcf` is already there, add its two lines to that file instead. Then switch away
@@ -291,6 +282,17 @@ once Voice > Learn Channel Names has run.
     the mix, puts the submix, row, bank and page back, speaks a summary and opens a report: the loops,
     the pairs checked, and every return sent to an effect submix.
   - It only warns. Pull the fader down yourself.
+- Mixer > Copy Submix copies the mix of one output to another, such as from the speakers to the headphones: the
+  volume and pan of every input and playback. Mute and solo are the same in every submix, and the output's own
+  volume is left alone. Both mixes are read first and the result is checked at the end. Changing the tab stops
+  the copy and puts the old mix back. **Mixer > Undo Copy Submix** puts it back later, until the app is closed or
+  another submix is copied. The copy is refused while Trim gains is on, because one fader would then move others.
+- Mixer > Mirror Submix makes one output follow another output's mix, such as the headphones following the speakers,
+  until **Mixer > Remove Mirror** ends it. Each output keeps its own volume. TotalMix FX has no remote command for
+  this, so it works like Rename Channel: first save your current setup to a Quick Workspace in TotalMix FX; TotalMix
+  Access then puts the mirror into that file, and TotalMix FX loads it. Anything changed after saving is lost. The
+  file as it was is kept next to it, with `.bak` added to its name. After Remove Mirror the output keeps the mix it
+  had as a mirror. Windows only.
 - Mixer > Rename Channel (F2) renames the channel of the strip with the focus, or the channel on
   Channel Settings. TotalMix FX ignores names sent over OSC, so the rename goes through a Quick
   Workspace. First save your current setup to a Quick Workspace in TotalMix FX. TotalMix Access then

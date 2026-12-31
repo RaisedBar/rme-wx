@@ -11,6 +11,7 @@ constexpr double kFaderMaxDb = 6.0;    // fader position 1
 // steps (e.g. -0.6 dB) keeps its place: Up then Down comes back to it instead of to -0.5 dB.
 constexpr double kFaderStepDb = 0.1;
 constexpr int kFaderSteps = 710;          // (kFaderMaxDb - kFaderMinDb) / kFaderStepDb
+constexpr int kFaderDefault = 650;        // 0 dB, as a double click on a fader in TotalMix FX
 constexpr int kFaderLineSteps = 5;        // Up / Down: 0.5 dB
 constexpr int kFaderPageSteps = 30;       // Page Up / Page Down: 3 dB
 
